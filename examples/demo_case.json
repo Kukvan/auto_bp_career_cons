@@ -1,0 +1,70 @@
+{
+  "case_id": "DEMO-001",
+  "goal": {
+    "target_role": "NLP Engineer",
+    "seniority": "middle",
+    "location": "remote",
+    "approved": true,
+    "budget": 5000,
+    "study_hours_per_week": 5
+  },
+  "candidate": {
+    "skills": [
+      {
+        "skill_id": "python",
+        "level": 3,
+        "evidence": [
+          {"source": "fictional_resume_line_1", "quote": "Разработал Python ETL-процесс для учебного проекта"}
+        ]
+      },
+      {
+        "skill_id": "rag",
+        "level": 1,
+        "evidence": [
+          {"source": "fictional_resume_line_2", "quote": "Создал простой RAG-прототип"}
+        ]
+      },
+      {
+        "skill_id": "docker",
+        "level": null,
+        "evidence": []
+      },
+      {
+        "skill_id": "kubernetes",
+        "level": null,
+        "explicit_absence": true,
+        "evidence": [{"source": "fictional_confirmation", "quote": "Опыт Kubernetes отсутствует"}]
+      }
+    ]
+  },
+  "vacancies": [
+    {
+      "vacancy_id": "fictional-v1",
+      "source_id": "fictional-v1",
+      "url": "https://example.invalid/v1",
+      "employer_id": "fictional-employer-1",
+      "requirements": [
+        {"skill_id": "python", "min_level": 2, "required": true},
+        {"skill_id": "rag", "min_level": 2, "required": true},
+        {"skill_id": "docker", "min_level": 1, "required": false}
+      ]
+    },
+    {
+      "vacancy_id": "fictional-v2",
+      "source_id": "fictional-v2",
+      "url": "https://example.invalid/v2",
+      "employer_id": "fictional-employer-1",
+      "requirements": [
+        {"skill_id": "python", "min_level": 3, "required": true},
+        {"skill_id": "kubernetes", "min_level": 1, "required": false}
+      ]
+    },
+    {
+      "vacancy_id": "duplicate-v1",
+      "source_id": "fictional-v1",
+      "url": "https://example.invalid/v1",
+      "employer_id": "fictional-employer-1",
+      "requirements": []
+    }
+  ]
+}
