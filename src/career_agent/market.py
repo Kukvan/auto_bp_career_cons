@@ -92,10 +92,13 @@ def extract_requirements(text: str, url: str):
 
 
 def summarize_market(vacancies):
-    limitations = ['Ручная выборка пользователя; автоматический поиск не настроен.',
-        'URL сохранены со слов пользователя, страницы не загружались и актуальность объявлений не проверялась.',
+    limitations = [
         'Разбор словарный: обязанности, альтернативы и неизвестные формулировки не оцениваются семантически.',
         'Статистика относится только к добавленным вакансиям и не представляет весь рынок.']
+    if any(v.import_method != 'hh_api' for v in vacancies):
+        limitations.append('Есть вакансии ручного ввода: их URL и актуальность страниц не проверены.')
+    if any(v.import_method == 'hh_api' for v in vacancies):
+        limitations.append('Есть вакансии официального HH API; актуальность относится к collected_at, выборка ограничена фильтрами и лимитами сбора.')
     employers = {v.employer_id for v in vacancies if v.employer_id}
     if len(vacancies) < 5:
         limitations.append('Малая выборка: менее 5 вакансий (эвристический порог, не статистическая гарантия).')

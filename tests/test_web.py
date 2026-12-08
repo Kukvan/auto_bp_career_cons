@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 from career_agent.web import make_server
 from career_agent.repository import CaseRepository
+from career_agent.hh import HHClient
 
 
 class WebTests(unittest.TestCase):
@@ -19,7 +20,8 @@ class WebTests(unittest.TestCase):
         self.client.analyze.return_value = {'status': 'draft_profile', 'profile': {
             'summary': 'Synthetic profile', 'skills': [{'skill_id': 'resume', 'label': 'résumé',
                                                        'evidence_quote': 'Synthetic résumé'}]}}
-        self.server = make_server(self.db, 0, profile_client=self.client)
+        self.hh = HHClient()
+        self.server = make_server(self.db, 0, profile_client=self.client, hh_client=self.hh)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         _, response = self.request('GET', '/api/session')
@@ -258,3 +260,41 @@ class WebTests(unittest.TestCase):
         self.assertEqual(after['vacancies'][0]['source_url'], vacancy['source_url'])
         self.assertEqual(after['vacancies'][0]['conditions']['working_hours']['value'], '8')
         self.client.analyze.assert_not_called()
+
+    def test_hh_search_without_configuration_never_imports_fake_vacancies(self):
+        state = self.approved_case()
+        payload = {'case_id': state['case_id'], 'revision': state['revision'],
+                   'consent_external_search': True, 'filters': {'text':'NLP','scope':'spb','limit':2}}
+        status, response = self.request('POST','/api/hh/search',payload)
+        self.assertEqual(status,503)
+        self.assertEqual(response['code'],'not_configured')
+        loaded = self.request('GET','/api/case?id='+state['case_id'])[1]
+        self.assertFalse(loaded['hh_api_configured'])
+        self.assertEqual(loaded['vacancies'],[])
+        self.assertEqual(loaded['revision'],state['revision'])
+
+    def test_hh_search_http_configured_adapter_persists_structured_metadata(self):
+        state = self.approved_case()
+        self.hh.token, self.hh.user_agent = 'synthetic-only','Test/1.0 (test@example.invalid)'
+        calls=[]
+        def fake_json(path, params, budget):
+            calls.append((path,params))
+            budget['requests']+=1
+            data = {'items':[{'id':'1001'}],'pages':1} if path=='/vacancies' else {
+                'id':'1001','name':'Synthetic NLP','description':'<p>Требования:</p><p>Python</p>',
+                'work_format':[{'id':'REMOTE','name':'Удалённо'}],
+                'working_hours':[{'id':'HOURS_8','name':'8 часов'}]}
+            return data,'2026-01-01T10:00:00+00:00'
+        self.hh.get_json=Mock(side_effect=fake_json)
+        payload = {'case_id':state['case_id'],'revision':state['revision'],
+                   'filters':{'text':'NLP','scope':'spb','limit':2}}
+        self.assertEqual(self.request('POST','/api/hh/search',payload)[0],400)
+        self.assertEqual(calls,[])
+        payload['consent_external_search']=True
+        status,result=self.request('POST','/api/hh/search',payload)
+        self.assertEqual(status,200)
+        self.assertEqual(result['vacancy_search_report']['imported_count'],1)
+        loaded=self.request('GET','/api/case?id='+state['case_id'])[1]
+        self.assertEqual(loaded['vacancies'][0]['conditions']['working_hours']['value'],'8 часов')
+        self.assertNotIn('synthetic-only',json.dumps(loaded))
+        self.assertNotIn('Synthetic résumé',json.dumps(calls))

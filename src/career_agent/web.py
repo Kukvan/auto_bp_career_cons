@@ -15,6 +15,7 @@ from .intake import IntakeService, intake_summary, read_resume
 from .candidate import N8nProfileClient, ProfileResponseError, validate_profile
 from .market import ManualVacancyService, invalidate_comparison
 from .matching import MatchingService
+from .hh import HHClient, HHCollectionService, HHError, HHFilters
 from .repository import CaseRepository, RevisionConflict, EventConflict
 from .state import CareerGoal, _decode, utc_now
 
@@ -23,12 +24,14 @@ STATIC = Path(__file__).parent / 'static'
 DEFAULT_ANALYSIS_WEBHOOK = ''
 
 
-def make_server(db_path: Path, port: int = 8765, *, profile_client=None):
+def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_client=None):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     repo = CaseRepository(db_path)
     service = IntakeService(repo)
     market_service = ManualVacancyService(repo)
     matching_service = MatchingService(repo)
+    hh = hh_client if hh_client is not None else HHClient.from_env()
+    hh_service = HHCollectionService(repo, hh)
     analysis_webhook = os.environ.get('CAREER_N8N_WEBHOOK_URL', DEFAULT_ANALYSIS_WEBHOOK)
     client = profile_client if profile_client is not None else N8nProfileClient(analysis_webhook)
     token = secrets.token_urlsafe(32)
@@ -90,6 +93,8 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None):
                         'comparisons': [asdict(c) for c in state.comparisons],
                         'market_summary': asdict(state.market_summary) if state.market_summary else None,
                         'comparison_source_revision': state.comparison_source_revision,
+                        'hh_api_configured': hh.configured,
+                        'vacancy_search_report': asdict(state.vacancy_search_report) if state.vacancy_search_report else None,
                         'resume_analysis': asdict(state.resume_analysis) if state.resume_analysis else None,
                         'limitations': state.limitations,
                         'events': [asdict(e) for e in state.events]})
@@ -110,8 +115,22 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None):
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
                 if self.path not in ('/api/create', '/api/revise', '/api/approve', '/api/analyze',
-                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare'):
+                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search'):
                     return self.reply(404, {'error': 'Операция не найдена.'})
+                if self.path == '/api/hh/search':
+                    if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int:
+                        raise ValueError('Некорректный кейс или версия.')
+                    try:
+                        filters = _decode(HHFilters, data.get('filters'), 'hh_filters')
+                        saved = hh_service.collect(data['case_id'], data['revision'], filters,
+                                                   consent=data.get('consent_external_search') is True)
+                    except (RevisionConflict, EventConflict):
+                        raise
+                    except HHError as exc:
+                        return self.reply(503, {'error': str(exc), 'code': exc.code})
+                    except ValueError as exc:
+                        return self.reply(400, {'error': str(exc)})
+                    return self.reply(200, {**intake_summary(saved), 'vacancy_search_report': asdict(saved.vacancy_search_report)})
                 if self.path in ('/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare'):
                     if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int:
                         raise ValueError('Некорректный кейс или версия.')

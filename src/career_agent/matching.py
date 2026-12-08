@@ -25,7 +25,10 @@ def compare_case(state):
     state.matches, state.gaps, state.comparisons = [], [], []
     gaps = {}
     for vacancy in state.vacancies:
-        vacancy.conditions = extract_conditions(vacancy.source_text, vacancy.source_url or vacancy.vacancy_id)
+        vacancy.conditions = extract_conditions(vacancy.source_text,
+            'https://api.hh.ru/vacancies/' + vacancy.provider_vacancy_id if vacancy.import_method == 'hh_api'
+                and vacancy.provider_vacancy_id else vacancy.source_url or vacancy.vacancy_id,
+            source_type='hh_api_rendered' if vacancy.import_method == 'hh_api' else 'manual_vacancy')
         for requirement in vacancy.requirements:
             if (requirement.match_basis != 'mention' or not requirement.source_text
                     or not requirement.source_url or requirement.source_status != 'observed'):
@@ -65,7 +68,8 @@ def compare_case(state):
                 if gap_type not in gap.types:
                     gap.types.append(gap_type)
                 gap.affected_vacancies.append(vacancy.vacancy_id)
-                gap.evidence.append(Evidence(source_id=vacancy.vacancy_id, source_type='manual_vacancy',
+                gap.evidence.append(Evidence(source_id=vacancy.vacancy_id,
+                    source_type='hh_api_rendered' if vacancy.import_method == 'hh_api' else 'manual_vacancy',
                     quote_or_span=requirement.source_text, source_status='observed'))
         def coverage(data):
             return Coverage(data['numerator'], data['denominator'], data['unknown_count'])

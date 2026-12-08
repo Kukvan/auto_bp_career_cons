@@ -39,7 +39,7 @@ def _metadata_line(line):
     return None, None
 
 
-def extract_conditions(text, source_id):
+def extract_conditions(text, source_id, *, source_type='manual_vacancy'):
     result = VacancyConditions(extraction_version='vacancy-conditions-1')
     lines = text.splitlines(keepends=True)
     for index, raw in enumerate(lines):
@@ -72,7 +72,7 @@ def extract_conditions(text, source_id):
         elif fact.status != 'conflicting':
             fact.value = value
             fact.status = 'unspecified' if UNSPECIFIED.search(value) else 'stated'
-        fact.evidence.append(Evidence(source_id=source_id, source_type='manual_vacancy',
+        fact.evidence.append(Evidence(source_id=source_id, source_type=source_type,
                                       quote_or_span=quote, source_status='observed'))
     return result
 

@@ -68,6 +68,13 @@ setImmediate(()=>{
   assert(marketText.includes('Полная занятость'));
   assert(marketText.includes('на месте работодателя'));
   assert(marketText.some(text=>text.includes('Расхождение с предпочтением')&&text.includes('Удалённо')));
+  assert.equal(elements.get('hh-search').disabled,true);
+  state.hh_api_configured=true;
+  vm.runInContext('fill(testState)',context);
+  assert.equal(elements.get('hh-search').disabled,true);
+  elements.get('hh-consent').checked=true;
+  vm.runInContext('controls()',context);
+  assert.equal(elements.get('hh-search').disabled,false);
   vm.runInContext('editVacancy(testState.vacancies[0])',context);
   assert.equal(elements.get('vacancy-title').readOnly,true);
   assert.equal(elements.get('vacancy-text').readOnly,false);

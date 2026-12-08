@@ -4,6 +4,18 @@
 
 ## Минимальные сущности
 
+HH API: Vacancy.import_method=hh_api, provider_vacancy_id — ID HH; source_status
+observed означает полученный API-ответ. source_text — представление структурированных
+условий и HTML-description в текстовом виде, с сохранением чисел/единиц;
+source_payload_json — выбранные оригинальные поля ответа без контактов. Evidence
+условий помечен hh_api_rendered и ссылается на API-карточку. Известные ручные HH URL
+дополняются на месте с прежним vacancy_id, без дублей. Опубликованные key_skills
+сохраняются как API-данные, без автоматического must-have.
+CaseState.vacancy_search_report хранит фильтры, входную ревизию, время,
+imported/updated/duplicate/skipped/request counts, статус и причину остановки,
+ограничения. Секреты в него не включаются. consent.vacancy_search записывается
+до запроса в HH; отказ/лимит сохраняет честный отчёт и уже полученные карточки.
+
 Vacancy.conditions: VacancyConditions с income/experience/employment_type/
 contract_type/schedule/working_hours/work_format/location и extraction_version.
 Каждый VacancyFact содержит value, status (stated/not_stated/unspecified/conflicting)

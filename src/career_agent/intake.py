@@ -136,6 +136,7 @@ class IntakeService:
         state.gaps = []
         state.comparisons = []
         state.comparison_source_revision = None
+        state.vacancy_search_report = None
         _manual_goal(state, goal)
         return self.repository.save(state, expected_revision, f'intake-revised-{expected_revision}')
 

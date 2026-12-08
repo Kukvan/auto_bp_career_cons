@@ -34,6 +34,7 @@ class Consent:
     external_calls: bool = False
     delivery: bool = False
     recorded_at: str | None = None
+    vacancy_search: bool = False
 
 
 @dataclass
@@ -104,13 +105,15 @@ class Vacancy:
     employer_name: str = ''
     source_text: str = ''
     extraction_warnings: list[str] = field(default_factory=list)
-    import_method: Literal['unknown', 'manual'] = 'unknown'
+    import_method: Literal['unknown', 'manual', 'hh_api'] = 'unknown'
     source_url: str | None = None
     employer_id: str | None = None
     collected_at: str | None = None
     source_status: SourceStatus = 'unverified'
     requirements: list[Requirement] = field(default_factory=list)
     conditions: VacancyConditions = field(default_factory=VacancyConditions)
+    provider_vacancy_id: str | None = None
+    source_payload_json: str | None = None
 
 
 @dataclass
@@ -165,6 +168,22 @@ class MarketSummary:
     known_unique_employers: int = 0
     limitations: list[str] = field(default_factory=list)
     skill_demand: list[SkillDemand] = field(default_factory=list)
+
+
+@dataclass
+class VacancySearchReport:
+    status: str
+    filters_json: str
+    source_revision: int
+    started_at: str
+    completed_at: str
+    imported_count: int = 0
+    duplicate_count: int = 0
+    skipped_count: int = 0
+    request_count: int = 0
+    stop_reason: str = ''
+    limitations: list[str] = field(default_factory=list)
+    updated_count: int = 0
 
 
 @dataclass
@@ -312,6 +331,7 @@ class CaseState:
     comparisons: list[VacancyComparison] = field(default_factory=list)
     comparison_source_revision: int | None = None
     market_summary: MarketSummary | None = None
+    vacancy_search_report: VacancySearchReport | None = None
     issues: list[ReviewIssue] = field(default_factory=list)
     events: list[AuditEvent] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
@@ -472,7 +492,7 @@ def decode_case(data: dict) -> CaseState:
     if state.comparisons and (state.comparison_source_revision is None
             or not 0 <= state.comparison_source_revision <= state.revision):
         raise ValueError('Comparison needs a valid source revision')
-    if any((state.consent.processing, state.consent.external_calls, state.consent.delivery)) and not state.consent.recorded_at:
+    if any((state.consent.processing, state.consent.external_calls, state.consent.delivery, state.consent.vacancy_search)) and not state.consent.recorded_at:
         raise ValueError('Granted consent needs recorded_at')
     for issue in state.issues:
         if issue.status == 'resolved' and issue.decision is None:
