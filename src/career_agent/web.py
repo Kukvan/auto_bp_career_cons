@@ -5,8 +5,6 @@ import json
 import secrets
 import tempfile
 import os
-from datetime import datetime
-from urllib.request import Request, urlopen
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,19 +12,25 @@ from urllib.parse import urlsplit, parse_qs
 from uuid import uuid4
 
 from .intake import IntakeService, intake_summary, read_resume
+from .candidate import N8nProfileClient, ProfileResponseError, validate_profile
+from .market import ManualVacancyService, invalidate_comparison
+from .matching import MatchingService
 from .repository import CaseRepository, RevisionConflict, EventConflict
-from .state import CareerGoal, ResumeAnalysis, _decode, utc_now
+from .state import CareerGoal, _decode, utc_now
 
 MAX_BODY = 15_000_000
 STATIC = Path(__file__).parent / 'static'
 DEFAULT_ANALYSIS_WEBHOOK = ''
 
 
-def make_server(db_path: Path, port: int = 8765):
+def make_server(db_path: Path, port: int = 8765, *, profile_client=None):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     repo = CaseRepository(db_path)
     service = IntakeService(repo)
+    market_service = ManualVacancyService(repo)
+    matching_service = MatchingService(repo)
     analysis_webhook = os.environ.get('CAREER_N8N_WEBHOOK_URL', DEFAULT_ANALYSIS_WEBHOOK)
+    client = profile_client if profile_client is not None else N8nProfileClient(analysis_webhook)
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -82,7 +86,12 @@ def make_server(db_path: Path, port: int = 8765):
                         'competencies': [asdict(s) for s in state.competencies],
                         'matches': [asdict(m) for m in state.matches],
                         'gaps': [asdict(g) for g in state.gaps],
+                        'vacancies': [asdict(v) for v in state.vacancies],
+                        'comparisons': [asdict(c) for c in state.comparisons],
+                        'market_summary': asdict(state.market_summary) if state.market_summary else None,
+                        'comparison_source_revision': state.comparison_source_revision,
                         'resume_analysis': asdict(state.resume_analysis) if state.resume_analysis else None,
+                        'limitations': state.limitations,
                         'events': [asdict(e) for e in state.events]})
                 self.reply(404, {'error': 'Страница не найдена.'})
             except KeyError:
@@ -100,8 +109,29 @@ def make_server(db_path: Path, port: int = 8765):
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
-                if self.path not in ('/api/create', '/api/revise', '/api/approve', '/api/analyze'):
+                if self.path not in ('/api/create', '/api/revise', '/api/approve', '/api/analyze',
+                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare'):
                     return self.reply(404, {'error': 'Операция не найдена.'})
+                if self.path in ('/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare'):
+                    if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int:
+                        raise ValueError('Некорректный кейс или версия.')
+                    try:
+                        if self.path == '/api/vacancy/add':
+                            saved = market_service.add(data['case_id'], data['revision'],
+                                title=data.get('title'), url=data.get('url'), employer=data.get('employer', ''),
+                                text=data.get('text'))
+                        elif self.path == '/api/vacancy/remove':
+                            saved = market_service.remove(data['case_id'], data['revision'], data.get('vacancy_id'))
+                        elif self.path == '/api/vacancy/update':
+                            saved = market_service.update_text(data['case_id'], data['revision'],
+                                data.get('vacancy_id'), data.get('text'))
+                        else:
+                            saved = matching_service.compare(data['case_id'], data['revision'])
+                    except (RevisionConflict, EventConflict):
+                        raise
+                    except ValueError as exc:
+                        return self.reply(400, {'error': str(exc)})
+                    return self.reply(200, intake_summary(saved))
                 if self.path == '/api/analyze':
                     case_id = data.get('case_id')
                     revision = data.get('revision')
@@ -112,39 +142,32 @@ def make_server(db_path: Path, port: int = 8765):
                     state = repo.get(case_id)
                     if state.revision != revision:
                         raise RevisionConflict('Кейс изменился; обновите страницу перед анализом.')
-                    if not state.goal.approved_at:
+                    if not intake_summary(state)['ready_for_analysis']:
                         raise ValueError('Сначала подтвердите карьерную цель.')
                     if not state.consent.processing or not state.intake or not state.intake.resume_text.strip():
                         raise ValueError('Нет сохранённого резюме или согласия на локальную обработку.')
-                    if not analysis_webhook.startswith('https://'):
-                        raise ValueError('Задайте CAREER_N8N_WEBHOOK_URL для опубликованного HTTPS webhook n8n.')
+                    if not client.configured:
+                        return self.reply(503, {'error': 'Анализ не настроен: задайте CAREER_N8N_WEBHOOK_URL и перезапустите сервер.'})
                     # Record the separate external-AI consent before the network call.
                     state.consent.external_calls = True
                     state.consent.recorded_at = utc_now()
                     consent_state = repo.save(state, revision, f'external-ai-consent-{revision}')
-                    request_body = json.dumps({
-                        'resume_text': consent_state.intake.resume_text,
-                        'consent_external_llm': True,
-                        'case_id': consent_state.case_id,
-                    }, ensure_ascii=False).encode('utf-8')
-                    request = Request(analysis_webhook, data=request_body,
-                        headers={'Content-Type': 'application/json; charset=utf-8'}, method='POST')
                     try:
-                        with urlopen(request, timeout=120) as response:
-                            result = json.loads(response.read().decode('utf-8'))
+                        result = client.analyze(consent_state.case_id, consent_state.intake.resume_text)
+                        profile, competencies = validate_profile(result, consent_state.intake.resume_text,
+                            consent_state.intake.source_id, revision)
+                    except ProfileResponseError:
+                        return self.reply(502, {'error': 'Ответ модели не прошёл проверку структуры или цитат по резюме. Новый профиль не сохранён.'})
                     except Exception:
                         return self.reply(502, {'error': 'n8n не вернул результат. Согласие на внешнюю обработку записано; проверьте опубликованный workflow и его журнал.'})
-                    if result.get('status') != 'draft_profile' or not isinstance(result.get('profile'), dict):
-                        return self.reply(502, {'error': 'n8n вернул неожиданный ответ. Черновик профиля не сохранён.'})
                     # Re-read after the network round trip to avoid overwriting concurrent edits.
                     latest = repo.get(case_id)
                     if latest.revision != consent_state.revision:
                         return self.reply(409, {'error': 'Кейс изменился во время анализа. Ответ модели не сохранён; обновите страницу.'})
-                    profile = _decode(ResumeAnalysis, {
-                        **result['profile'], 'source_revision': revision,
-                        'provider': 'n8n_openai_gateway', 'analyzed_at': utc_now(),
-                    }, 'resume_analysis')
                     latest.resume_analysis = profile
+                    latest.competencies = competencies
+                    invalidate_comparison(latest)
+                    latest.stage = 2
                     saved = repo.save(latest, latest.revision, f'resume-analysis-{revision}')
                     return self.reply(200, {**intake_summary(saved),
                         'resume_analysis': asdict(saved.resume_analysis)})

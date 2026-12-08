@@ -45,6 +45,13 @@ class CareerGoal:
     salary_min: float | None = None
     constraints: list[str] = field(default_factory=list)
     approved_at: str | None = None
+    employment_type: str | None = None
+    contract_type: str | None = None
+    schedule: str | None = None
+    working_hours: str | None = None
+    salary_currency: str | None = None
+    salary_period: Literal['month', 'year', 'hour'] | None = None
+    salary_tax_basis: Literal['gross', 'net'] | None = None
 
 
 @dataclass
@@ -61,6 +68,8 @@ class Competency:
 @dataclass
 class Requirement:
     skill_id: str
+    label: str = ''
+    match_basis: Literal['level', 'mention'] = 'level'
     min_level: int | None = None
     must_have: bool = True
     source_text: str | None = None
@@ -69,13 +78,39 @@ class Requirement:
 
 
 @dataclass
+class VacancyFact:
+    value: str | None = None
+    status: Literal['stated', 'not_stated', 'unspecified', 'conflicting'] = 'not_stated'
+    evidence: list[Evidence] = field(default_factory=list)
+
+
+@dataclass
+class VacancyConditions:
+    income: VacancyFact = field(default_factory=VacancyFact)
+    experience: VacancyFact = field(default_factory=VacancyFact)
+    employment_type: VacancyFact = field(default_factory=VacancyFact)
+    contract_type: VacancyFact = field(default_factory=VacancyFact)
+    schedule: VacancyFact = field(default_factory=VacancyFact)
+    working_hours: VacancyFact = field(default_factory=VacancyFact)
+    work_format: VacancyFact = field(default_factory=VacancyFact)
+    location: VacancyFact = field(default_factory=VacancyFact)
+    extraction_version: str = ''
+
+
+@dataclass
 class Vacancy:
     vacancy_id: str
+    title: str = ''
+    employer_name: str = ''
+    source_text: str = ''
+    extraction_warnings: list[str] = field(default_factory=list)
+    import_method: Literal['unknown', 'manual'] = 'unknown'
     source_url: str | None = None
     employer_id: str | None = None
     collected_at: str | None = None
     source_status: SourceStatus = 'unverified'
     requirements: list[Requirement] = field(default_factory=list)
+    conditions: VacancyConditions = field(default_factory=VacancyConditions)
 
 
 @dataclass
@@ -89,6 +124,47 @@ class Match:
     candidate_level: int | None = None
     must_have: bool = True
     formula_version: str = 'rules-1'
+    match_basis: Literal['level', 'mention'] = 'level'
+
+
+@dataclass
+class Coverage:
+    numerator: int = 0
+    denominator: int = 0
+    unknown_count: int = 0
+
+
+@dataclass
+class ConditionCheck:
+    field: str
+    status: Literal['compatible', 'conflict', 'unknown', 'no_preference']
+    explanation: str
+    candidate_value: str | None = None
+    vacancy_value: str | None = None
+    formula_version: str = 'conditions-1'
+
+
+@dataclass
+class VacancyComparison:
+    vacancy_id: str
+    all_requirements: Coverage = field(default_factory=Coverage)
+    must_have: Coverage = field(default_factory=Coverage)
+    condition_checks: list[ConditionCheck] = field(default_factory=list)
+
+
+@dataclass
+class SkillDemand:
+    skill_id: str
+    vacancy_count: int = 0
+    employer_count: int = 0
+
+
+@dataclass
+class MarketSummary:
+    unique_vacancies: int = 0
+    known_unique_employers: int = 0
+    limitations: list[str] = field(default_factory=list)
+    skill_demand: list[SkillDemand] = field(default_factory=list)
 
 
 @dataclass
@@ -142,11 +218,24 @@ class IntakeData:
 
 
 @dataclass
+class ResumeAchievement:
+    text: str
+    evidence_quote: str
+    source_start: int | None = None
+    source_end: int | None = None
+
+
+@dataclass
 class ResumeExperience:
     role: str | None = None
     organization: str | None = None
     period: str | None = None
     evidence_quote: str = ''
+    source_text: str = ''
+    source_start: int | None = None
+    source_end: int | None = None
+    achievements: list[ResumeAchievement] = field(default_factory=list)
+    extraction_method: Literal['llm', 'source_layout'] = 'llm'
 
 
 @dataclass
@@ -168,6 +257,14 @@ class ResumeSkill:
 
 
 @dataclass
+class ResumeLanguage:
+    language_id: str
+    label: str
+    proficiency: str | None = None
+    evidence: list[Evidence] = field(default_factory=list)
+
+
+@dataclass
 class ResumeUncertainty:
     topic: str
     question: str
@@ -177,12 +274,19 @@ class ResumeUncertainty:
 @dataclass
 class ResumeAnalysis:
     summary: str
+    validation_warnings: list[str] = field(default_factory=list)
     experience: list[ResumeExperience] = field(default_factory=list)
+    experience_source_text: str = ''
+    experience_source_start: int | None = None
+    experience_source_end: int | None = None
+    experience_extraction_version: str = ''
     projects: list[ResumeProject] = field(default_factory=list)
     skills: list[ResumeSkill] = field(default_factory=list)
+    languages: list[ResumeLanguage] = field(default_factory=list)
     uncertainties: list[ResumeUncertainty] = field(default_factory=list)
     source_revision: int = 0
     provider: str = 'n8n_openai_gateway'
+    normalization_version: str = ''
     analyzed_at: str = field(default_factory=utc_now)
 
 
@@ -205,6 +309,9 @@ class CaseState:
     vacancies: list[Vacancy] = field(default_factory=list)
     matches: list[Match] = field(default_factory=list)
     gaps: list[Gap] = field(default_factory=list)
+    comparisons: list[VacancyComparison] = field(default_factory=list)
+    comparison_source_revision: int | None = None
+    market_summary: MarketSummary | None = None
     issues: list[ReviewIssue] = field(default_factory=list)
     events: list[AuditEvent] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
@@ -287,6 +394,8 @@ def decode_case(data: dict) -> CaseState:
     _validate_tree(state)
     if state.revision < 0 or not 1 <= state.stage <= 6:
         raise ValueError('Invalid revision or stage')
+    if state.goal.salary_min is not None and state.goal.salary_min < 0:
+        raise ValueError('Salary minimum must be nonnegative')
     if datetime.fromisoformat(state.updated_at) < datetime.fromisoformat(state.created_at):
         raise ValueError('updated_at precedes created_at')
     for items, key in [(state.competencies, 'skill_id'), (state.vacancies, 'vacancy_id'),
@@ -298,8 +407,27 @@ def decode_case(data: dict) -> CaseState:
             raise ValueError('Explicit absence needs evidence and no level')
         if skill.assessment_status in ('observed', 'expert_verified') and not skill.evidence:
             raise ValueError('Confirmed assessment needs evidence')
+    for vacancy in state.vacancies:
+        for definition in fields(VacancyConditions):
+            fact = getattr(vacancy.conditions, definition.name)
+            if not isinstance(fact, VacancyFact):
+                continue
+            if fact.status != 'not_stated' and not fact.evidence:
+                raise ValueError('Vacancy condition needs evidence')
+            if fact.status == 'stated' and not fact.value:
+                raise ValueError('Stated condition needs value')
+            if any(not e.quote_or_span or e.quote_or_span not in vacancy.source_text for e in fact.evidence):
+                raise ValueError('Vacancy condition evidence must exist in original text')
+        if len({r.skill_id for r in vacancy.requirements}) != len(vacancy.requirements):
+            raise ValueError('Duplicate vacancy requirement')
+        if vacancy.import_method == 'manual' and any(
+            r.match_basis != 'mention' or r.min_level is not None
+            or not r.source_text or r.source_text not in vacancy.source_text
+            or r.source_url != vacancy.source_url for r in vacancy.requirements
+        ):
+            raise ValueError('Manual requirements need original text and source, without levels')
     skills = {s.skill_id: s for s in state.competencies}
-    requirements = {(v.vacancy_id, r.skill_id) for v in state.vacancies for r in v.requirements}
+    requirements = {(v.vacancy_id, r.skill_id): r for v in state.vacancies for r in v.requirements}
     seen_matches = set()
     for match in state.matches:
         key = (match.vacancy_id, match.skill_id)
@@ -309,10 +437,41 @@ def decode_case(data: dict) -> CaseState:
         skill = skills.get(match.skill_id)
         if match.status == 'missing' and (skill is None or not skill.explicit_absence):
             raise ValueError('Missing match needs explicit absence evidence')
-        if match.status in ('full', 'partial') and (
-            skill is None or not skill.evidence or skill.level is None or not match.sources
-        ):
-            raise ValueError('Assessed match needs skill level and sources')
+        if match.status in ('full', 'partial'):
+            if skill is None or not skill.evidence or not match.sources:
+                raise ValueError('Assessed match needs evidence and sources')
+            if match.match_basis == 'level' and skill.level is None:
+                raise ValueError('Level match needs skill level')
+            if match.match_basis == 'mention' and (
+                requirements[key].match_basis != 'mention' or match.status != 'full'
+                or skill.assessment_status not in ('observed', 'expert_verified')
+                or requirements[key].source_status != 'observed'
+                or not requirements[key].source_text or not requirements[key].source_url
+                or requirements[key].min_level is not None
+                or match.required_level is not None or match.candidate_level is not None
+            ):
+                raise ValueError('Mention match needs observed requirement and candidate evidence, without levels')
+    for comparison in state.comparisons:
+        if comparison.vacancy_id not in {v.vacancy_id for v in state.vacancies}:
+            raise ValueError('Comparison needs existing vacancy')
+        for coverage in (comparison.all_requirements, comparison.must_have):
+            if not (0 <= coverage.numerator <= coverage.denominator
+                    and 0 <= coverage.unknown_count <= coverage.denominator - coverage.numerator):
+                raise ValueError('Invalid coverage counts')
+        rows = [m for m in state.matches if m.vacancy_id == comparison.vacancy_id]
+        required_rows = [m for m in rows if m.must_have]
+        for coverage, matches in ((comparison.all_requirements, rows), (comparison.must_have, required_rows)):
+            if (coverage.numerator, coverage.denominator, coverage.unknown_count) != (
+                sum(m.status == 'full' for m in matches), len(matches), sum(m.status == 'unknown' for m in matches)
+            ):
+                raise ValueError('Coverage disagrees with saved matches')
+        if len(rows) != sum(len(v.requirements) for v in state.vacancies if v.vacancy_id == comparison.vacancy_id):
+            raise ValueError('Comparison must include every extracted requirement')
+    if len({c.vacancy_id for c in state.comparisons}) != len(state.comparisons):
+        raise ValueError('Duplicate comparison')
+    if state.comparisons and (state.comparison_source_revision is None
+            or not 0 <= state.comparison_source_revision <= state.revision):
+        raise ValueError('Comparison needs a valid source revision')
     if any((state.consent.processing, state.consent.external_calls, state.consent.delivery)) and not state.consent.recorded_at:
         raise ValueError('Granted consent needs recorded_at')
     for issue in state.issues:

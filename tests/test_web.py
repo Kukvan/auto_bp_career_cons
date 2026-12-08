@@ -5,14 +5,21 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from career_agent.web import make_server
+from career_agent.repository import CaseRepository
 
 
 class WebTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.server = make_server(Path(self.temp.name) / 'cases.sqlite3', 0)
+        self.db = Path(self.temp.name) / 'cases.sqlite3'
+        self.client = Mock(configured=True)
+        self.client.analyze.return_value = {'status': 'draft_profile', 'profile': {
+            'summary': 'Synthetic profile', 'skills': [{'skill_id': 'resume', 'label': 'résumé',
+                                                       'evidence_quote': 'Synthetic résumé'}]}}
+        self.server = make_server(self.db, 0, profile_client=self.client)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         _, response = self.request('GET', '/api/session')
@@ -93,3 +100,161 @@ class WebTests(unittest.TestCase):
         self.assertIn('goal.location', state['missing_fields'])
         self.assertEqual(self.request('POST', '/api/approve', {
             'case_id': state['case_id'], 'revision': 1, 'confirmed': True})[0], 400)
+
+    def approved_case(self):
+        _, state = self.request('POST', '/api/create', self.payload())
+        return self.request('POST', '/api/approve', {
+            'case_id': state['case_id'], 'revision': 1, 'confirmed': True})[1]
+
+    def test_analysis_consent_configuration_and_stale_request_block_network(self):
+        state = self.approved_case()
+        body = {'case_id': state['case_id'], 'revision': state['revision']}
+        self.assertEqual(self.request('POST', '/api/analyze', body)[0], 400)
+        body['consent_external_llm'] = True
+        self.client.configured = False
+        self.assertEqual(self.request('POST', '/api/analyze', body)[0], 503)
+        self.client.configured = True
+        body['revision'] = 1
+        self.assertEqual(self.request('POST', '/api/analyze', body)[0], 409)
+        self.client.analyze.assert_not_called()
+        self.assertFalse(CaseRepository(self.db).get(state['case_id']).consent.external_calls)
+
+    def test_analysis_persists_profile_evidence_and_goal_edit_invalidates_it(self):
+        state = self.approved_case()
+        status, analyzed = self.request('POST', '/api/analyze', {
+            'case_id': state['case_id'], 'revision': state['revision'], 'consent_external_llm': True})
+        self.assertEqual(status, 200)
+        self.assertTrue(analyzed['analysis_started'])
+        saved = CaseRepository(self.db).get(state['case_id'])
+        self.assertEqual(saved.stage, 2)
+        self.assertEqual(saved.competencies[0].skill_id, 'résumé')
+        self.assertEqual(saved.competencies[0].evidence[0].source_id, saved.intake.source_id)
+        self.assertIsNone(saved.competencies[0].level)
+        self.assertEqual(saved.resume_analysis.source_revision, state['revision'])
+        self.assertEqual(self.request('GET', '/api/case?id=' + saved.case_id)[1]['resume_analysis']['summary'],
+                         'Synthetic profile')
+        status, revised = self.request('POST', '/api/revise', {
+            'case_id': saved.case_id, 'revision': saved.revision, 'goal': self.payload()['goal']})
+        self.assertEqual(status, 200)
+        self.assertFalse(revised['analysis_started'])
+        changed = CaseRepository(self.db).get(saved.case_id)
+        self.assertIsNone(changed.resume_analysis)
+        self.assertEqual(changed.competencies, [])
+        self.assertEqual(changed.stage, 1)
+
+    def test_analysis_invalid_response_or_outage_does_not_save_profile(self):
+        for result in ([], {'status': 'draft_profile', 'profile': {'summary': 123}}):
+            state = self.approved_case()
+            self.client.analyze.return_value = result
+            status, _ = self.request('POST', '/api/analyze', {
+                'case_id': state['case_id'], 'revision': state['revision'], 'consent_external_llm': True})
+            self.assertEqual(status, 502)
+            saved = CaseRepository(self.db).get(state['case_id'])
+            self.assertTrue(saved.consent.external_calls)
+            self.assertIsNone(saved.resume_analysis)
+        self.client.analyze.side_effect = TimeoutError
+        state = self.approved_case()
+        self.assertEqual(self.request('POST', '/api/analyze', {
+            'case_id': state['case_id'], 'revision': state['revision'], 'consent_external_llm': True})[0], 502)
+
+    def test_analysis_partial_result_saves_valid_evidence_and_visible_warnings(self):
+        state = self.approved_case()
+        self.client.analyze.return_value['profile']['skills'].append(
+            {'skill_id': 'python', 'label': 'Python', 'evidence_quote': 'Invented Python'})
+        status, result = self.request('POST', '/api/analyze', {
+            'case_id': state['case_id'], 'revision': state['revision'], 'consent_external_llm': True})
+        self.assertEqual(status, 200)
+        self.assertTrue(result['resume_analysis']['validation_warnings'])
+        saved = CaseRepository(self.db).get(state['case_id'])
+        self.assertEqual(saved.competencies[1].evidence, [])
+        self.assertIsNone(saved.competencies[1].level)
+        self.assertTrue(saved.competencies[0].evidence)
+
+    def test_analysis_concurrent_edit_never_overwrites_new_goal(self):
+        state = self.approved_case()
+        result = self.client.analyze.return_value
+        def edit_during_call(*args):
+            repo = CaseRepository(self.db)
+            from career_agent.intake import IntakeService
+            from career_agent.state import CareerGoal
+            latest = repo.get(state['case_id'])
+            IntakeService(repo).revise(latest.case_id, latest.revision,
+                                      CareerGoal(role='New role', seniority='middle', location='remote'))
+            return result
+        self.client.analyze.side_effect = edit_during_call
+        self.assertEqual(self.request('POST', '/api/analyze', {
+            'case_id': state['case_id'], 'revision': state['revision'], 'consent_external_llm': True})[0], 409)
+        saved = CaseRepository(self.db).get(state['case_id'])
+        self.assertEqual(saved.goal.role, 'New role')
+        self.assertIsNone(saved.resume_analysis)
+
+    def test_vacancy_http_import_compare_remove_and_no_external_calls(self):
+        state = self.approved_case()
+        payload = {'case_id': state['case_id'], 'revision': state['revision'],
+                   'title': 'Synthetic NLP', 'url': 'https://example.invalid/job/1',
+                   'employer': 'Synthetic Employer', 'text': 'Requirements:\nPython\nPostgres\nNice to have:\nDocker'}
+        status, added = self.request('POST', '/api/vacancy/add', payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('POST', '/api/vacancy/add', payload)[0], 409)
+        # Import is independent of candidate analysis, comparison needs both.
+        self.assertEqual(self.request('POST', '/api/compare', {
+            'case_id': state['case_id'], 'revision': added['revision']})[0], 400)
+        status, analyzed = self.request('POST', '/api/analyze', {
+            'case_id': state['case_id'], 'revision': added['revision'], 'consent_external_llm': True})
+        self.assertEqual(status, 200)
+        status, compared = self.request('POST', '/api/compare', {
+            'case_id': state['case_id'], 'revision': analyzed['revision']})
+        self.assertEqual(status, 200)
+        _, loaded = self.request('GET', '/api/case?id=' + state['case_id'])
+        self.assertEqual(loaded['comparisons'][0]['all_requirements']['unknown_count'], 3)
+        self.assertEqual(len(loaded['vacancies']), 1)
+        self.assertEqual(len(loaded['gaps']), 3)
+        self.assertTrue(all(g['types'] == ['not_verified'] for g in loaded['gaps']))
+        self.client.analyze.assert_called_once()  # No LLM is used by market or matching.
+        status, _ = self.request('POST', '/api/vacancy/remove', {
+            'case_id': state['case_id'], 'revision': compared['revision'],
+            'vacancy_id': loaded['vacancies'][0]['vacancy_id']})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('GET', '/api/case?id=' + state['case_id'])[1]['comparisons'], [])
+
+    def test_vacancy_validation_cannot_save_before_goal_approval(self):
+        _, state = self.request('POST', '/api/create', self.payload())
+        payload = {'case_id': state['case_id'], 'revision': state['revision'],
+                   'title': 'Synthetic NLP', 'url': 'https://example.invalid/job/1', 'text': 'Requirements: Python'}
+        self.assertEqual(self.request('POST', '/api/vacancy/add', payload)[0], 400)
+        self.assertEqual(self.request('GET', '/api/case?id=' + state['case_id'])[1]['vacancies'], [])
+
+    def test_vacancy_conditions_persist_and_compare_separately_from_technologies(self):
+        state = self.approved_case()
+        _, analyzed = self.request('POST', '/api/analyze', {
+            'case_id': state['case_id'], 'revision': state['revision'], 'consent_external_llm': True})
+        _, added = self.request('POST', '/api/vacancy/add', {
+            'case_id': state['case_id'], 'revision': analyzed['revision'], 'title': 'Synthetic NLP',
+            'url': 'https://example.invalid/conditions', 'text': 'Уровень дохода не указан\nОпыт работы: 1–3 года\n'
+                'Тип занятости\nПолная занятость\nОформление: Трудовой договор\nГрафик: 5/2\n'
+                'Рабочие часы: 8\nФормат работы: на месте работодателя\nТребования:\nPython'})
+        status, _ = self.request('POST', '/api/compare', {'case_id': state['case_id'], 'revision': added['revision']})
+        self.assertEqual(status, 200)
+        loaded = self.request('GET', '/api/case?id=' + state['case_id'])[1]
+        self.assertEqual(loaded['vacancies'][0]['conditions']['schedule']['value'], '5/2')
+        checks = {c['field']: c for c in loaded['comparisons'][0]['condition_checks']}
+        self.assertEqual(len(checks), 8)
+        self.assertEqual(checks['income']['status'], 'unknown')
+        self.assertEqual(checks['work_format']['status'], 'conflict')
+        self.assertEqual(loaded['comparisons'][0]['all_requirements']['denominator'], 1)
+
+    def test_vacancy_text_update_http_preserves_source_url_and_recovers_metadata(self):
+        state = self.approved_case()
+        _, added = self.request('POST', '/api/vacancy/add', {
+            'case_id': state['case_id'], 'revision': state['revision'], 'title': 'Synthetic NLP',
+            'url': 'https://example.invalid/update', 'text': 'Требования:\nPython'})
+        before = self.request('GET', '/api/case?id=' + state['case_id'])[1]
+        vacancy = before['vacancies'][0]
+        status, _ = self.request('POST', '/api/vacancy/update', {
+            'case_id': state['case_id'], 'revision': added['revision'], 'vacancy_id': vacancy['vacancy_id'],
+            'text': 'График: 5/2\nРабочие часы: 8\n' + vacancy['source_text']})
+        self.assertEqual(status, 200)
+        after = self.request('GET', '/api/case?id=' + state['case_id'])[1]
+        self.assertEqual(after['vacancies'][0]['source_url'], vacancy['source_url'])
+        self.assertEqual(after['vacancies'][0]['conditions']['working_hours']['value'], '8')
+        self.client.analyze.assert_not_called()

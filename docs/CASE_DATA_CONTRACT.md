@@ -4,6 +4,81 @@
 
 ## Минимальные сущности
 
+Vacancy.conditions: VacancyConditions с income/experience/employment_type/
+contract_type/schedule/working_hours/work_format/location и extraction_version.
+Каждый VacancyFact содержит value, status (stated/not_stated/unspecified/conflicting)
+и evidence с дословной цитатой из source_text. Противоречащие значения не заменяют
+друг друга: value=None, conflicting, обе цитаты сохранены. Старые снимки получают
+defaults; ручные вакансии разбираются повторно при сравнении.
+VacancyComparison.condition_checks — независимые от покрытия технологий
+ConditionCheck(field,status,explanation,candidate_value,vacancy_value,formula_version).
+Статусы compatible/conflict/unknown/no_preference. Отсутствующий доход не нулевой;
+неизвестный релевантный стаж не выводится из seniority. CareerGoal дополнен
+предпочтениями employment_type/contract_type/schedule/working_hours и единицами
+дохода salary_currency/salary_period/salary_tax_basis. Новые поля необязательны,
+не приписываются кандидату и входят в goal_evidence при явном вводе.
+
+Ручной рынок: Vacancy содержит title, employer_name, исходный source_text,
+import_method=manual и extraction_warnings. URL/collected_at сохраняются,
+source_status=unverified: страница не загружалась. Извлечённый Requirement имеет
+label, match_basis=mention, min_level=None, must_have, точный source_text и URL.
+Observed здесь подтверждает наличие текста в ручном вводе, не проверку сайта.
+Неразобранные формулировки остаются в источнике и warnings; не считаются автоматически
+необязательными. Дубли по нормализованному URL, без fragment; query сохраняется.
+MarketSummary считает только введённую выборку, частоты по вакансиям и известным
+работодателям раздельно, с limitations. Имя работодателя нормализуется только
+по регистру/пробелам; эквивалентность юрлиц не предполагается.
+
+Mention Match (formula_version=mention-1/candidate-taxonomy-2) сравнивает наличие
+технологии с доказательством. Full означает «упомянуто», без вывода об уровне
+или готовности к работе. Unknown не является отсутствием; missing возможен
+только с explicit_absence и evidence. Оценки по старой числовой шкале имеют
+match_basis=level и не смешиваются с этим режимом.
+CaseState.comparisons содержит VacancyComparison с Coverage(numerator,denominator,
+unknown_count) для всех/must-have требований; comparison_source_revision указывает
+входную ревизию. При denominator=0 доля не определяется. Счётчики проверяются
+против сохранённых Match. Gaps ссылаются на вакансии и их исходные цитаты.
+Изменение данных сбрасывает matches/gaps/comparisons; история ревизий остаётся.
+
+Технологии и естественные языки разделены: resume_analysis.skills и competencies
+не получают уровень инструмента/языка программирования; level=None — поле
+совместимости, а не повод запросить уровень. ResumeAnalysis.languages содержит
+ResumeLanguage(language_id,label,proficiency,evidence). Proficiency берётся
+только из явно указанного уровня естественного языка в исходном резюме;
+без уровня — None, при конфликте уровней — None с предупреждением.
+Видимый список технологий не повторяет цитаты, provenance остаётся в данных.
+
+Опыт без потерь (`experience-source-1`): ResumeExperience дополнен source_text,
+source_start/source_end (индексы символов исходного intake.resume_text),
+achievements[{text,evidence_quote,source_start,source_end}], extraction_method.
+Для распознаваемой структуры role/company/date записи и каждый абзац копируются
+из источника целиком; цифры, проценты, диапазоны и единицы не преобразуются.
+ResumeAnalysis.experience_source_text/start/end хранит полный раздел, даже
+когда его структура не распознана; experience_extraction_version непустая только
+при успешном разбиении этого раздела. При неизвестном формате показываются
+предупреждение и исходный текст. Старые снимки читаются с defaults; полнота
+старых кратких цитат не подразумевается. Summary — отдельный AI-черновик.
+
+P2 candidate: `resume_analysis` содержит AI-черновик summary/experience/projects/
+skills/uncertainties, source_revision, provider, analyzed_at и normalization_version.
+`validation_warnings` — результаты локальной проверки цитат: записи опыта и
+проектов с неподтверждённой цитатой исключены; у skills очищены неподтверждённые
+evidence, assessment_status=unverified и level=None. Проверяемая часть результата
+сохраняется, вопросы добавляются в uncertainties. Модель не задаёт эти warnings.
+При отсутствии пригодного evidence навыка детерминированный поиск может найти
+точный label/словарный синоним в резюме: тогда копируется исходный фрагмент,
+статус упоминания observed, уровень по-прежнему None. Fuzzy matching не используется.
+Пустая normalization_version означает старый профиль без новой проверки цитат.
+`candidate.validate_profile` проверяет типы и совпадение цитат с резюме,
+нормализует навыки и возвращает competencies с Evidence(source_id исходного
+intake, source_type=resume, quote_or_span, observed_at). `observed` подтверждает
+только упоминание: level=None, confidence=None, explicit_absence=False.
+Уровень требует отдельной процедуры оценки. Проверка не подтверждает истинность
+утверждений самого резюме. Summary и описания остаются черновиком модели.
+Результат записывается только при неизменной ревизии после внешнего вызова.
+Изменение цели на стадии 1/2 сбрасывает текущий анализ и возвращает stage=1;
+старые снимки доступны по ревизии. Поля добавлены с defaults для старых снимков.
+
 P0 реализует ядро в `src/career_agent/state.py` (schema_version `1`).
 `decode_case` строго проверяет JSON; `migrate_case` принимает только `1` и
 `demo-1`. Неизвестная версия отклоняется. `CaseState.to_dict()` повторно

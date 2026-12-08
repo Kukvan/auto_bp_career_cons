@@ -79,7 +79,9 @@ def _manual_goal(state: CaseState, goal: CareerGoal) -> None:
         source_id='candidate-goal-input', source_type=(
             'synthetic_candidate_input' if state.mode == 'offline_demo' else 'candidate_input'),
         quote_or_span=f'{field}: {getattr(goal, field)}', source_status='observed',
-    ) for field in ('role', 'seniority', 'location', 'remote_preference', 'salary_min', 'constraints')
+    ) for field in ('role', 'seniority', 'location', 'remote_preference', 'salary_min', 'constraints',
+                    'employment_type', 'contract_type', 'schedule', 'working_hours',
+                    'salary_currency', 'salary_period', 'salary_tax_basis')
         if getattr(goal, field) not in (None, '', [])]
     _validate_intake(state)
 
@@ -111,12 +113,29 @@ class IntakeService:
         state = self.repository.get(case_id)
         if state.revision != expected_revision:
             raise RevisionConflict('Case changed; read current goal before editing')
-        if state.intake is None or state.stage != 1:
+        if state.intake is None or state.stage not in (1, 2, 3):
             raise ValueError('Only intake-stage cases can be revised here')
+        core = ('role', 'seniority', 'constraints')
+        preferences = ('location', 'remote_preference', 'salary_min', 'salary_currency',
+                       'salary_period', 'salary_tax_basis', 'employment_type', 'contract_type',
+                       'schedule', 'working_hours')
+        keep_sources = (resume_text is None
+            and all(getattr(state.goal, name) == getattr(goal, name) for name in core)
+            and any(getattr(state.goal, name) != getattr(goal, name) for name in preferences))
         if resume_text is not None:
             if len(resume_text.encode('utf-8')) > MAX_RESUME_BYTES:
                 raise ValueError('Resume exceeds 1 MB limit')
             state.intake.resume_text = resume_text
+        state.stage = 1
+        if not keep_sources:
+            state.resume_analysis = None
+            state.competencies = []
+            state.vacancies = []
+            state.market_summary = None
+        state.matches = []
+        state.gaps = []
+        state.comparisons = []
+        state.comparison_source_revision = None
         _manual_goal(state, goal)
         return self.repository.save(state, expected_revision, f'intake-revised-{expected_revision}')
 
@@ -151,4 +170,4 @@ def intake_summary(state: CaseState) -> dict:
             'ready_for_analysis': bool(state.goal.approved_at and state.consent.processing
                                        and state.intake and not state.intake.missing_fields
                                        and not any(i.status == 'open' for i in state.issues)),
-            'analysis_started': False}
+            'analysis_started': state.resume_analysis is not None}
