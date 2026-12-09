@@ -1,0 +1,4 @@
+SYNTHETIC EXAMPLE — not a real candidate.
+Built a Python ETL pipeline for a learning project.
+Created a basic RAG prototype. Docker experience has not been specified.
+The fictional candidate explicitly reports no Kubernetes experience.
