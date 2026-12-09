@@ -9,18 +9,18 @@ function updateVacancyAnalysisControls(){for(const item of vacancyAnalysisButton
  const progress=vacancyAnalysisStates.get(item.key);const running=progress?.status==='running';
  item.checkbox.checked=vacancyAnalysisConsents.has(item.key);item.checkbox.disabled=busy||dirty||!item.available;
  item.button.disabled=busy||dirty||!item.available||!item.checkbox.checked;
- item.button.textContent=running?'Анализируется…':progress?.status==='error'?'Повторить анализ':item.hasResult?'Повторить AI-анализ':'AI-анализ вакансии';
+ item.button.textContent=running?(item.operation==='compare'?'Сопоставляется…':'Анализируется…'):progress?.status==='error'?(item.operation==='compare'?'Повторить сопоставление':'Повторить анализ'):item.operation==='compare'?(item.hasResult?'Повторить сопоставление':'Сопоставить с моим опытом'):item.hasResult?'Повторить AI-анализ':'AI-анализ вакансии';
  item.button.className='primary'+(running?' ai-running':'');item.button.setAttribute?.('aria-busy',String(running));
  item.status.className='vacancy-analysis-status '+(progress?.status|| (item.hasResult?'done':''));
  item.status.textContent=running?'Модель обрабатывает вакансию · '+Math.floor((Date.now()-progress.started)/1000)+' с. Ожидание ограничено 120 секундами.':progress?.message|| (item.hasResult?'Готово. AI-разбор сохранён в этой карточке.':!item.available?'Для анализа нужны подключённая модель и полное описание.':'Отметьте согласие в этой карточке и запустите анализ.');
 }}
-async function analyzeVacancy(vacancy){
- const key=analysisKey(vacancy);if(busy||dirty||!current||!vacancyAnalysisConsents.has(key))return;
+async function analyzeVacancy(vacancy,operation='analyze'){
+ const key=analysisKey(vacancy)+(operation==='compare'?':compare':'');if(busy||dirty||!current||!vacancyAnalysisConsents.has(key))return;
  const caseId=current.case_id,revision=current.revision;
  vacancyAnalysisStates.set(key,{status:'running',started:Date.now()});busy=true;controls();
  const timer=setInterval(updateVacancyAnalysisControls,1000);
- try{const result=await api('/api/vacancy/analyze',{case_id:caseId,revision,vacancy_id:vacancy.vacancy_id,consent_external_llm:true});
-  vacancyAnalysisStates.set(key,{status:'done',message:'Готово. Разбор сохранён и открыт ниже. Проверьте выводы и цитаты.'});
+ try{const result=await api(operation==='compare'?'/api/vacancy/compare-experience':'/api/vacancy/analyze',{case_id:caseId,revision,vacancy_id:vacancy.vacancy_id,consent_external_llm:true,consent_resume_matching:operation==='compare'});
+  vacancyAnalysisStates.set(key,{status:'done',message:operation==='compare'?'Готово. Сопоставление сохранено и открыто ниже. Проверьте основания в резюме.':'Готово. Разбор сохранён и открыт ниже. Проверьте выводы и цитаты.'});
   fill(await api('/api/case?id='+encodeURIComponent(result.case_id)));
  }catch(e){vacancyAnalysisStates.set(key,{status:'error',message:e.message});try{fill(await api('/api/case?id='+encodeURIComponent(caseId)));}catch{renderMarket(current);}}
  finally{clearInterval(timer);busy=false;vacancyAnalysisConsents.delete(key);controls();}
@@ -44,6 +44,54 @@ function renderUnderstanding(parent,analysis){
  const quotes=[...new Set(analysis.claims.map(c=>c.quote))];
  const evidence=addText(section,'details','');addText(evidence,'summary','Источники: цитаты из вакансии ('+quotes.length+')');
  for(const quote of quotes)addText(evidence,'blockquote',quote);
+}
+function renderExperienceComparison(parent,vacancy){
+ const comparison=vacancy.experience_comparison;if(!comparison)return;
+ addText(parent,'h4','Соответствие задачам и требованиям');
+ addText(parent,'p','Нажмите на пункт, чтобы увидеть обоснование. Оценки — черновик по тексту резюме.').className='hint';
+ const labels={full:'Подтверждается',partial:'Частично',unknown:'Не удалось подтвердить'};
+ const toolbar=addText(parent,'div','');toolbar.className='experience-toolbar';
+ const filterLabel=addText(toolbar,'label','Показать');
+ const filter=addText(filterLabel,'select','');filter.setAttribute?.('aria-label','Фильтр результатов сопоставления');
+ for(const [value,title] of [['all','Все пункты ('+comparison.assessments.length+')'],...Object.entries(labels).map(([key,title])=>[key,title+' ('+comparison.assessments.filter(row=>row.status===key).length+')'])]){const option=addText(filter,'option',title);option.value=value;}
+ const groups=[],expanders=[];
+ const expand=listButton(toolbar,'Раскрыть обоснования',()=>{for(const item of expanders)item.open=true;});
+ listButton(toolbar,'Свернуть',()=>{for(const item of expanders)item.open=false;});
+ expand.title='Раскрыть объяснения без дополнительных вызовов модели';
+ filter.onchange=()=>{for(const group of groups)group.element.hidden=filter.value!=='all'&&filter.value!==group.status;};
+ for(const [status,label] of Object.entries(labels)){
+  const rows=comparison.assessments.filter(row=>row.status===status);if(!rows.length)continue;
+  const group=addText(parent,'section','');group.className='experience-group '+status;groups.push({element:group,status});
+  addText(group,'h4',label+' · '+rows.length);
+  for(const row of rows){const claim=vacancy.understanding.claims[row.claim_index];
+   const section=addText(group,'details','');section.className='experience-assessment';expanders.push(section);
+   const summary=addText(section,'summary','');addText(summary,'span',claim.kind==='task'?'Задача: ':'Требование: ').className='assessment-kind';
+   addText(summary,'span',claim.text).className='assessment-title';
+   const body=addText(section,'div','');body.className='assessment-body';addText(body,'p',row.explanation);
+   const evidence=addText(body,'details','');addText(evidence,'summary','Показать цитаты');
+   addText(evidence,'h5','Вакансия');addText(evidence,'blockquote',claim.quote);
+   if(row.resume_quotes.length){addText(evidence,'h5','Резюме');for(const quote of [...new Set(row.resume_quotes)])addText(evidence,'blockquote',quote);}
+   else addText(evidence,'p','Подтверждающей цитаты в резюме нет. Это не означает отсутствия навыка.');
+  }
+ }
+}
+function renderExperiencePanel(card,vacancy){
+ if(!vacancy.understanding)return;
+ const panel=addText(card,'section','');panel.className='vacancy-ai-panel';
+ addText(panel,'h4','Сопоставление с вашим опытом');
+ const key=analysisKey(vacancy)+':compare';const label=addText(panel,'label','');label.className='check';
+ const checkbox=addText(label,'input','');checkbox.type='checkbox';
+ addText(label,'span','Разрешаю отправить текст резюме и этой вакансии AI-модели для сопоставления опыта.');
+ checkbox.onchange=()=>{if(checkbox.checked)vacancyAnalysisConsents.add(key);else vacancyAnalysisConsents.delete(key);controls();};
+ const button=listButton(panel,'Сопоставить с моим опытом',()=>analyzeVacancy(vacancy,'compare'));button.className='primary';
+ const status=addText(panel,'p','');status.setAttribute?.('role','status');
+ vacancyAnalysisButtons.push({key,checkbox,button,status,operation:'compare',hasResult:!!vacancy.experience_comparison,
+  available:!!current?.experience_matching_configured&&!!current?.resume_analysis&&vacancy.understanding.claims.some(c=>c.kind==='task'||c.kind==='requirement')});
+ if(!current?.resume_analysis)addText(panel,'p','Сначала проанализируйте резюме на вкладке «Резюме и цель».').className='hint';
+ if(vacancy.experience_comparison){const result=addText(panel,'details','');addText(result,'summary','Результат сопоставления с опытом');const body=addText(result,'div','');let rendered=false;
+  const populate=()=>{if(result.open&&!rendered){rendered=true;renderExperienceComparison(body,vacancy);}};result.ontoggle=populate;
+  if(vacancyAnalysisStates.get(key)?.status==='done'){result.open=true;populate();}
+ }
 }
 function updatePaginationControls(){for(const item of paginationControls)item.element.disabled=busy||item.atBoundary;}
 const manualConditionFields={income:'Уровень дохода',location:'Город',experience:'Опыт работы',work_format:'Формат работы',employment_type:'Тип занятости',contract_type:'Оформление',schedule:'График',working_hours:'Рабочие часы'};
@@ -171,6 +219,7 @@ function renderVacancyCard(parent,vacancy){
   const populate=()=>{if(result.open&&!populated){populated=true;renderUnderstanding(content,vacancy.understanding);}};result.ontoggle=populate;
   if(vacancyAnalysisStates.get(key)?.status==='done'){result.open=true;populate();}
  }
+ renderExperiencePanel(card,vacancy);
  const footer=addText(card,'div','');footer.className='vacancy-footer';
  if(vacancy.understanding)addText(card,'p','AI-разбор сохранён. Откройте описание, чтобы посмотреть задачи, требования и цитаты.').className='hint';
  if(/^https?:\/\//i.test(vacancy.source_url||'')){const link=addText(footer,'a','Открыть на сайте ↗');link.href=vacancy.source_url;link.target='_blank';link.rel='noopener noreferrer';}

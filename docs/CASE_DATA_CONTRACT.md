@@ -4,6 +4,14 @@
 
 ## Минимальные сущности
 
+Vacancy.experience_comparison: ExperienceComparison с source_sha256,
+resume_sha256, claims_sha256, assessments и статусом draft. ExperienceAssessment
+содержит индекс исходного claim, full/partial/unknown, объяснение и точные
+resume_quotes. Full/partial требуют цитат; отсутствие сведений не означает missing.
+Каждая задача/требование разбора покрывается один раз. Consent.semantic_matching
+фиксирует отдельное согласие на отправку резюме и вакансии. Hash источников,
+списка claims и ревизия защищают от сохранения устаревшего ответа.
+
 Vacancy.understanding: VacancyUnderstanding(source_sha256, claims, questions,
 generated_at, prompt_version, status=draft). VacancyClaim содержит kind,
 text, quote, importance. Цитата — точная подстрока source_text, hash совпадает

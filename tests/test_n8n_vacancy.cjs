@@ -18,4 +18,16 @@ assert.equal(runValidate(result).vacancy_id,'synthetic');
 assert.equal(runValidate({claims:[{...result.claims[0],quote:'python'}],questions:[]}).claims[0].quote,'Python');
 assert.throws(()=>runValidate({claims:[{...result.claims[0],quote:'Invented quote'}],questions:[]}));
 assert.equal(runValidate({claims:[{...result.claims[0],kind:'task'}],questions:[]}).claims[0].importance,'unclear');
+const comparisonInput={...input,mode:'compare',consent_resume_matching:true,
+ resume_text:'Разработал RAG на Python. Время ответа 1–2 секунды.',resume_sha256:'b'.repeat(64),claims_sha256:'c'.repeat(64),
+ claims:[{claim_index:0,kind:'task',text:'Разработка RAG',quote:'Python',importance:'unclear'}]};
+const comparisonSource=runPrepare(comparisonInput);
+assert(comparisonSource.input_text.includes('resume_text'));
+assert.throws(()=>runPrepare({...comparisonInput,consent_resume_matching:false}));
+const runComparison=result=>new Function('$input','$',validate)({first:()=>({json:{text:JSON.stringify(result)}})},()=>({first:()=>({json:comparisonSource})}))[0].json;
+const assessments=[{claim_index:0,status:'full',explanation:'В резюме описана разработка RAG.',resume_quotes:['Разработал RAG на Python.']}];
+assert.equal(runComparison({assessments}).resume_sha256,comparisonInput.resume_sha256);
+assert.throws(()=>runComparison({assessments:[{...assessments[0],resume_quotes:['Invented experience']}]}));
+assert.throws(()=>runComparison({assessments:[{...assessments[0],status:'missing'}]}));
+assert.throws(()=>runComparison({assessments:[]}));
 console.log('n8n vacancy workflow checks passed');

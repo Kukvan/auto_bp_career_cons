@@ -35,6 +35,7 @@ class Consent:
     delivery: bool = False
     recorded_at: str | None = None
     vacancy_search: bool = False
+    semantic_matching: bool = False
 
 
 @dataclass
@@ -117,6 +118,25 @@ class VacancyUnderstanding:
 
 
 @dataclass
+class ExperienceAssessment:
+    claim_index: int
+    status: Literal['full', 'partial', 'unknown']
+    explanation: str
+    resume_quotes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ExperienceComparison:
+    source_sha256: str
+    resume_sha256: str
+    claims_sha256: str
+    assessments: list[ExperienceAssessment] = field(default_factory=list)
+    generated_at: str | None = None
+    status: Literal['draft'] = 'draft'
+    prompt_version: str = 'experience-comparison-1'
+
+
+@dataclass
 class Vacancy:
     vacancy_id: str
     title: str = ''
@@ -133,6 +153,7 @@ class Vacancy:
     provider_vacancy_id: str | None = None
     source_payload_json: str | None = None
     understanding: VacancyUnderstanding | None = None
+    experience_comparison: ExperienceComparison | None = None
 
 
 @dataclass
@@ -447,6 +468,9 @@ def decode_case(data: dict) -> CaseState:
         if skill.assessment_status in ('observed', 'expert_verified') and not skill.evidence:
             raise ValueError('Confirmed assessment needs evidence')
     for vacancy in state.vacancies:
+        if vacancy.experience_comparison:
+            from .experience_matching import validate_saved_comparison
+            validate_saved_comparison(vacancy, state.intake.resume_text if state.intake else '')
         if vacancy.understanding:
             from hashlib import sha256
             analysis = vacancy.understanding

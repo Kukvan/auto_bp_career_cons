@@ -185,6 +185,7 @@ class ManualVacancyService:
             vacancy.source_status = 'unverified'
         vacancy.source_text = text
         vacancy.understanding = None
+        vacancy.experience_comparison = None
         vacancy.collected_at = utc_now()
         vacancy.requirements, vacancy.extraction_warnings = extract_requirements(text, vacancy.source_url)
         vacancy.conditions = extract_conditions(text, vacancy.source_url)

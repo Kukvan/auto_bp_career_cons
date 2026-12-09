@@ -55,6 +55,11 @@ class VacancyUnderstandingClient:
         payload = {'vacancy_id': vacancy.vacancy_id, 'vacancy_text': vacancy.source_text,
                    'source_sha256': sha256(vacancy.source_text.encode('utf-8')).hexdigest(),
                    'prompt_version': PROMPT_VERSION, 'consent_external_llm': True}
+        return self.request(payload)
+
+    def request(self, payload):
+        if not self.configured:
+            raise UnderstandingError('AI webhook is not configured')
         request = Request(self.webhook, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                           headers={'Content-Type': 'application/json; charset=utf-8'}, method='POST')
         try:
@@ -131,4 +136,5 @@ class VacancyUnderstandingService:
             raise RevisionConflict('Кейс изменился во время анализа. Ответ не сохранён; обновите страницу.')
         target = next(v for v in latest.vacancies if v.vacancy_id == vacancy_id)
         target.understanding = analysis
+        target.experience_comparison = None
         return self.repo.save(latest, latest.revision, f'vacancy-ai-analysis-{vacancy_id}-{revision}')

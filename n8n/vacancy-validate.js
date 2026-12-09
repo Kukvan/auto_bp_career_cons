@@ -2,12 +2,31 @@ const source=$('Prepare vacancy prompt').first().json;
 const item=$input.first().json;let raw=item.text??item.response??item.output;
 if(raw&&typeof raw==='object'&&typeof raw.text==='string')raw=raw.text;
 let parsed;try{parsed=typeof raw==='string'?JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g,'')):raw;}catch{throw new Error('Model returned invalid JSON');}
+if(source.mode==='compare'){
+ const rows=parsed?.assessments;
+ if(!Array.isArray(rows)||rows.length!==source.claims.length)throw new Error('Comparison must cover every claim');
+ const expected=new Set(source.claims.map(c=>c.claim_index));
+ for(const [index,row] of rows.entries()){
+  if(!row||!Number.isInteger(row.claim_index)||!expected.delete(row.claim_index))throw new Error('Unknown or duplicate claim_index at assessment '+index);
+  if(!['full','partial','unknown'].includes(row.status)||typeof row.explanation!=='string'||!row.explanation.trim()||row.explanation.length>2500)throw new Error('Invalid assessment '+index);
+  if(!Array.isArray(row.resume_quotes)||row.resume_quotes.length>5||(['full','partial'].includes(row.status)&&row.resume_quotes.length===0))throw new Error('Assessment needs resume evidence '+index);
+  row.resume_quotes=row.resume_quotes.map(quote=>{
+   if(typeof quote!=='string'||quote.length>10000)throw new Error('Invalid resume quote '+index);
+   const original=originalQuote(quote,source.resume_text);
+   if(!original)throw new Error('Resume quote not found at assessment '+index+': '+JSON.stringify(quote.slice(0,120)));
+   return original;
+  });
+  if(Object.keys(row).some(k=>!['claim_index','status','explanation','resume_quotes'].includes(k)))throw new Error('Unexpected assessment fields');
+ }
+ return [{json:{vacancy_id:source.vacancy_id,source_sha256:source.source_sha256,
+  resume_sha256:source.resume_sha256,claims_sha256:source.claims_sha256,assessments:rows}}];
+}
 if(!parsed||!Array.isArray(parsed.claims)||parsed.claims.length<1||parsed.claims.length>100||!Array.isArray(parsed.questions)||parsed.questions.length>20)throw new Error('Invalid extraction structure');
-function originalQuote(quote){
+function originalQuote(quote,text=source.vacancy_text){
  if(typeof quote!=='string'||!quote.trim())return null;
- if(source.vacancy_text.includes(quote))return quote;
+ if(text.includes(quote))return quote;
  const words=quote.trim().split(/\s+/).map(part=>part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
- const match=source.vacancy_text.match(new RegExp(words.join('\\s+'),'iu'));
+ const match=text.match(new RegExp(words.join('\\s+'),'iu'));
  return match?match[0]:null;
 }
 for(const [index,claim] of parsed.claims.entries()){

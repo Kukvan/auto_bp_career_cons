@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, parse_qs
 from uuid import uuid4
 
 from .vacancy_understanding import VacancyUnderstandingClient, VacancyUnderstandingService, UnderstandingError
+from .experience_matching import ExperienceMatchingClient, ExperienceMatchingService
 from .intake import IntakeService, intake_summary, read_resume
 from .candidate import N8nProfileClient, ProfileResponseError, validate_profile
 from .market import ManualVacancyService, invalidate_comparison
@@ -27,7 +28,7 @@ STATIC = Path(__file__).parent / 'static'
 DEFAULT_ANALYSIS_WEBHOOK = ''
 
 
-def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_client=None, rss_client=None, trud_client=None, vacancy_client=None):
+def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_client=None, rss_client=None, trud_client=None, vacancy_client=None, experience_client=None):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     repo = CaseRepository(db_path)
     service = IntakeService(repo)
@@ -41,6 +42,8 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
     client = profile_client if profile_client is not None else N8nProfileClient(analysis_webhook)
     vacancy_ai = vacancy_client if vacancy_client is not None else VacancyUnderstandingClient()
     vacancy_ai_service = VacancyUnderstandingService(repo, vacancy_ai)
+    experience_ai = experience_client if experience_client is not None else ExperienceMatchingClient()
+    experience_service = ExperienceMatchingService(repo, experience_ai)
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -102,6 +105,7 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                         'comparison_source_revision': state.comparison_source_revision,
                         'hh_api_configured': hh.configured,
                         'vacancy_analysis_configured': vacancy_ai.configured,
+                        'experience_matching_configured': experience_ai.configured,
                         'vacancy_search_report': asdict(state.vacancy_search_report) if state.vacancy_search_report else None,
                         'resume_analysis': asdict(state.resume_analysis) if state.resume_analysis else None,
                         'limitations': state.limitations,
@@ -123,14 +127,15 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
                 if self.path not in ('/api/create', '/api/revise', '/api/approve', '/api/analyze',
-                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search', '/api/vacancy/analyze'):
+                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search', '/api/vacancy/analyze', '/api/vacancy/compare-experience'):
                     return self.reply(404, {'error': 'Операция не найдена.'})
-                if self.path == '/api/vacancy/analyze':
+                if self.path in ('/api/vacancy/analyze', '/api/vacancy/compare-experience'):
                     if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int or not isinstance(data.get('vacancy_id'), str):
                         raise ValueError('Invalid case, revision or vacancy')
                     try:
-                        saved = vacancy_ai_service.analyze(data['case_id'], data['revision'], data['vacancy_id'],
-                            consent=data.get('consent_external_llm') is True)
+                        operation = experience_service.compare if self.path == '/api/vacancy/compare-experience' else vacancy_ai_service.analyze
+                        saved = operation(data['case_id'], data['revision'], data['vacancy_id'],
+                            consent=data.get('consent_external_llm') is True and (self.path == '/api/vacancy/analyze' or data.get('consent_resume_matching') is True))
                     except UnderstandingError as exc:
                         return self.reply(502, {'error': str(exc)})
                     return self.reply(200, intake_summary(saved))
