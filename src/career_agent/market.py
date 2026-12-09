@@ -184,6 +184,7 @@ class ManualVacancyService:
             vacancy.import_method = 'hh_rss_manual'
             vacancy.source_status = 'unverified'
         vacancy.source_text = text
+        vacancy.understanding = None
         vacancy.collected_at = utc_now()
         vacancy.requirements, vacancy.extraction_warnings = extract_requirements(text, vacancy.source_url)
         vacancy.conditions = extract_conditions(text, vacancy.source_url)

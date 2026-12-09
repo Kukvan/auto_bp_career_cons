@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from uuid import uuid4
 
+from .vacancy_understanding import VacancyUnderstandingClient, VacancyUnderstandingService, UnderstandingError
 from .intake import IntakeService, intake_summary, read_resume
 from .candidate import N8nProfileClient, ProfileResponseError, validate_profile
 from .market import ManualVacancyService, invalidate_comparison
@@ -26,7 +27,7 @@ STATIC = Path(__file__).parent / 'static'
 DEFAULT_ANALYSIS_WEBHOOK = ''
 
 
-def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_client=None, rss_client=None, trud_client=None):
+def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_client=None, rss_client=None, trud_client=None, vacancy_client=None):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     repo = CaseRepository(db_path)
     service = IntakeService(repo)
@@ -38,6 +39,8 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
     trud_service = TrudCollectionService(repo, trud_client if trud_client is not None else TrudClient())
     analysis_webhook = os.environ.get('CAREER_N8N_WEBHOOK_URL', DEFAULT_ANALYSIS_WEBHOOK)
     client = profile_client if profile_client is not None else N8nProfileClient(analysis_webhook)
+    vacancy_ai = vacancy_client if vacancy_client is not None else VacancyUnderstandingClient()
+    vacancy_ai_service = VacancyUnderstandingService(repo, vacancy_ai)
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -98,6 +101,7 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                         'market_summary': asdict(state.market_summary) if state.market_summary else None,
                         'comparison_source_revision': state.comparison_source_revision,
                         'hh_api_configured': hh.configured,
+                        'vacancy_analysis_configured': vacancy_ai.configured,
                         'vacancy_search_report': asdict(state.vacancy_search_report) if state.vacancy_search_report else None,
                         'resume_analysis': asdict(state.resume_analysis) if state.resume_analysis else None,
                         'limitations': state.limitations,
@@ -119,8 +123,17 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
                 if self.path not in ('/api/create', '/api/revise', '/api/approve', '/api/analyze',
-                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search'):
+                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search', '/api/vacancy/analyze'):
                     return self.reply(404, {'error': 'Операция не найдена.'})
+                if self.path == '/api/vacancy/analyze':
+                    if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int or not isinstance(data.get('vacancy_id'), str):
+                        raise ValueError('Invalid case, revision or vacancy')
+                    try:
+                        saved = vacancy_ai_service.analyze(data['case_id'], data['revision'], data['vacancy_id'],
+                            consent=data.get('consent_external_llm') is True)
+                    except UnderstandingError as exc:
+                        return self.reply(502, {'error': str(exc)})
+                    return self.reply(200, intake_summary(saved))
                 if self.path in ('/api/hh/search', '/api/hh/rss', '/api/trudvsem/search'):
                     if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int:
                         raise ValueError('Некорректный кейс или версия.')

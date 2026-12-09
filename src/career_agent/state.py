@@ -99,6 +99,24 @@ class VacancyConditions:
 
 
 @dataclass
+class VacancyClaim:
+    kind: Literal['task', 'requirement', 'condition']
+    text: str
+    quote: str
+    importance: Literal['must', 'nice', 'unclear'] = 'unclear'
+
+
+@dataclass
+class VacancyUnderstanding:
+    source_sha256: str
+    claims: list[VacancyClaim] = field(default_factory=list)
+    questions: list[str] = field(default_factory=list)
+    generated_at: str | None = None
+    prompt_version: str = 'vacancy-understanding-1'
+    status: Literal['draft'] = 'draft'
+
+
+@dataclass
 class Vacancy:
     vacancy_id: str
     title: str = ''
@@ -114,6 +132,7 @@ class Vacancy:
     conditions: VacancyConditions = field(default_factory=VacancyConditions)
     provider_vacancy_id: str | None = None
     source_payload_json: str | None = None
+    understanding: VacancyUnderstanding | None = None
 
 
 @dataclass
@@ -428,6 +447,13 @@ def decode_case(data: dict) -> CaseState:
         if skill.assessment_status in ('observed', 'expert_verified') and not skill.evidence:
             raise ValueError('Confirmed assessment needs evidence')
     for vacancy in state.vacancies:
+        if vacancy.understanding:
+            from hashlib import sha256
+            analysis = vacancy.understanding
+            if analysis.source_sha256 != sha256(vacancy.source_text.encode('utf-8')).hexdigest():
+                raise ValueError('Vacancy analysis has stale source')
+            if any(not c.quote.strip() or c.quote not in vacancy.source_text for c in analysis.claims):
+                raise ValueError('Vacancy analysis needs exact source quotes')
         for definition in fields(VacancyConditions):
             fact = getattr(vacancy.conditions, definition.name)
             if not isinstance(fact, VacancyFact):

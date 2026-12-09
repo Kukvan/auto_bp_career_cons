@@ -4,6 +4,13 @@
 
 ## Минимальные сущности
 
+Vacancy.understanding: VacancyUnderstanding(source_sha256, claims, questions,
+generated_at, prompt_version, status=draft). VacancyClaim содержит kind,
+text, quote, importance. Цитата — точная подстрока source_text, hash совпадает
+с UTF-8 исходником. Это черновик интерпретации, без автоматического изменения
+Requirement/Match/Gap. Правка источника сбрасывает понимание; несовпадение ревизии
+после внешнего вызова отклоняет сохранение. У старых снимков understanding=None.
+
 Работа России: import_method=trudvsem_api, provider_vacancy_id с префиксом trud-.
 source_text содержит доступные условия, обязанности и текст requirements; поля
 skills не становятся обязательными требованиями. source_payload_json сохраняет

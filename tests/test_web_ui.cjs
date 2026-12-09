@@ -154,6 +154,16 @@ setImmediate(()=>{
   assert(compiled.includes('Рабочие часы: 8'));
   assert(compiled.includes('График: 5/2'));
   assert(compiled.includes('RAG latency 1–2 секунды'));
+  state.vacancy_analysis_configured=true;
+  vm.runInContext('fill(testState)',context);
+  vm.runInContext('vacancyAnalysisButtons[0].checkbox.checked=true;vacancyAnalysisButtons[0].checkbox.onchange()',context);
+  assert.equal(vm.runInContext('vacancyAnalysisButtons[0].button.disabled',context),false);
+  vm.runInContext("vacancyAnalysisStates.set(vacancyAnalysisButtons[0].key,{status:'running',started:Date.now()});busy=true;controls()",context);
+  assert.equal(vm.runInContext('vacancyAnalysisButtons[0].button.textContent',context),'Анализируется…');
+  assert(vm.runInContext('vacancyAnalysisButtons[0].button.className',context).includes('ai-running'));
+  vm.runInContext("vacancyAnalysisStates.set(vacancyAnalysisButtons[0].key,{status:'error',message:'HTTP 500'});busy=false;controls()",context);
+  assert.equal(vm.runInContext('vacancyAnalysisButtons[0].status.textContent',context),'HTTP 500');
+  assert.equal(vm.runInContext('vacancyAnalysisButtons[0].button.textContent',context),'Повторить анализ');
   elements.get('close-manual').onclick();
   assert.equal(elements.get('manual-dialog').hidden,true);
   vm.runInContext('fill(null)',context);
