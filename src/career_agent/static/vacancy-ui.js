@@ -49,25 +49,34 @@ function renderExperienceComparison(parent,vacancy){
  const comparison=vacancy.experience_comparison;if(!comparison)return;
  addText(parent,'h4','Соответствие задачам и требованиям');
  addText(parent,'p','Нажмите на пункт, чтобы увидеть обоснование. Оценки — черновик по тексту резюме.').className='hint';
- const labels={full:'Подтверждается',partial:'Частично',unknown:'Не удалось подтвердить'};
+ addText(parent,'p',comparison.quality_version?(comparison.content_reviewed?'Выполнены проверка правилами и независимый просмотр моделью. Это не заменяет проверку профессиональных компетенций.':'Проверка правилами выполнена. Независимый просмотр моделью ещё не выполнен.'):'Этот результат ещё не проверен правилами качества.').className='hint';
+ if(!comparison.quality_version){const check=listButton(parent,'Проверить оценки правилами',()=>marketAction('/api/vacancy/review-experience',{vacancy_id:vacancy.vacancy_id}));vacancyButtons.push(check);}
+ const bucket=row=>(row.quality_flags?.length||row.review_reasons?.length)?'review':row.status;
+ const labels={review:'Требует проверки',full:'Подтверждается',partial:'Частично',unknown:'Не удалось подтвердить'};
  const toolbar=addText(parent,'div','');toolbar.className='experience-toolbar';
  const filterLabel=addText(toolbar,'label','Показать');
  const filter=addText(filterLabel,'select','');filter.setAttribute?.('aria-label','Фильтр результатов сопоставления');
- for(const [value,title] of [['all','Все пункты ('+comparison.assessments.length+')'],...Object.entries(labels).map(([key,title])=>[key,title+' ('+comparison.assessments.filter(row=>row.status===key).length+')'])]){const option=addText(filter,'option',title);option.value=value;}
+ for(const [value,title] of [['all','Все пункты ('+comparison.assessments.length+')'],...Object.entries(labels).map(([key,title])=>[key,title+' ('+comparison.assessments.filter(row=>bucket(row)===key).length+')'])]){const option=addText(filter,'option',title);option.value=value;}
  const groups=[],expanders=[];
  const expand=listButton(toolbar,'Раскрыть обоснования',()=>{for(const item of expanders)item.open=true;});
  listButton(toolbar,'Свернуть',()=>{for(const item of expanders)item.open=false;});
  expand.title='Раскрыть объяснения без дополнительных вызовов модели';
  filter.onchange=()=>{for(const group of groups)group.element.hidden=filter.value!=='all'&&filter.value!==group.status;};
  for(const [status,label] of Object.entries(labels)){
-  const rows=comparison.assessments.filter(row=>row.status===status);if(!rows.length)continue;
+  const rows=comparison.assessments.filter(row=>bucket(row)===status);if(!rows.length)continue;
   const group=addText(parent,'section','');group.className='experience-group '+status;groups.push({element:group,status});
   addText(group,'h4',label+' · '+rows.length);
   for(const row of rows){const claim=vacancy.understanding.claims[row.claim_index];
    const section=addText(group,'details','');section.className='experience-assessment';expanders.push(section);
    const summary=addText(section,'summary','');addText(summary,'span',claim.kind==='task'?'Задача: ':'Требование: ').className='assessment-kind';
    addText(summary,'span',claim.text).className='assessment-title';
-   const body=addText(section,'div','');body.className='assessment-body';addText(body,'p',row.explanation);
+   const body=addText(section,'div','');body.className='assessment-body';
+   if(status==='review'){
+    addText(body,'p','Исходная оценка модели: '+labels[row.status]+'. Она требует проверки.');
+    if(row.quality_flags?.length){addText(body,'h5','Замечания правил');const list=addText(body,'ul','');for(const issue of row.quality_flags)addText(list,'li',issue);}
+    if(row.review_reasons?.length){addText(body,'h5','Замечания независимой AI-проверки');const list=addText(body,'ul','');for(const issue of row.review_reasons)addText(list,'li',issue);}
+   }
+   addText(body,'p',row.explanation);
    const evidence=addText(body,'details','');addText(evidence,'summary','Показать цитаты');
    addText(evidence,'h5','Вакансия');addText(evidence,'blockquote',claim.quote);
    if(row.resume_quotes.length){addText(evidence,'h5','Резюме');for(const quote of [...new Set(row.resume_quotes)])addText(evidence,'blockquote',quote);}

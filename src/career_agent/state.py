@@ -123,6 +123,8 @@ class ExperienceAssessment:
     status: Literal['full', 'partial', 'unknown']
     explanation: str
     resume_quotes: list[str] = field(default_factory=list)
+    quality_flags: list[str] = field(default_factory=list)
+    review_reasons: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -134,6 +136,9 @@ class ExperienceComparison:
     generated_at: str | None = None
     status: Literal['draft'] = 'draft'
     prompt_version: str = 'experience-comparison-1'
+    quality_version: str | None = None
+    quality_checked_at: str | None = None
+    content_reviewed: bool = False
 
 
 @dataclass

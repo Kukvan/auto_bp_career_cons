@@ -4,6 +4,14 @@
 
 ## Минимальные сущности
 
+ExperienceAssessment дополнен quality_flags (правила) и review_reasons
+(независимый AI-просмотр). Оригинальный status не меняется. Строка с любым
+замечанием показывается в «Требует проверки», вне группы подтверждённых.
+ExperienceComparison хранит quality_version, quality_checked_at, content_reviewed.
+Review от модели содержит все индексы ровно один раз; supported требует пустых
+reasons, needs_review — непустых. Входные оценки не могут задавать внутренние
+quality-поля. При отсутствии валидного review content_reviewed=false.
+
 Vacancy.experience_comparison: ExperienceComparison с source_sha256,
 resume_sha256, claims_sha256, assessments и статусом draft. ExperienceAssessment
 содержит индекс исходного claim, full/partial/unknown, объяснение и точные

@@ -10,12 +10,17 @@ if(source.mode==='compare'){
   if(!row||!Number.isInteger(row.claim_index)||!expected.delete(row.claim_index))throw new Error('Unknown or duplicate claim_index at assessment '+index);
   if(!['full','partial','unknown'].includes(row.status)||typeof row.explanation!=='string'||!row.explanation.trim()||row.explanation.length>2500)throw new Error('Invalid assessment '+index);
   if(!Array.isArray(row.resume_quotes)||row.resume_quotes.length>5||(['full','partial'].includes(row.status)&&row.resume_quotes.length===0))throw new Error('Assessment needs resume evidence '+index);
-  row.resume_quotes=row.resume_quotes.map(quote=>{
+  let rejectedQuotes=0;
+  row.resume_quotes=row.resume_quotes.flatMap(quote=>{
    if(typeof quote!=='string'||quote.length>10000)throw new Error('Invalid resume quote '+index);
    const original=originalQuote(quote,source.resume_text);
-   if(!original)throw new Error('Resume quote not found at assessment '+index+': '+JSON.stringify(quote.slice(0,120)));
-   return original;
+   if(!original){rejectedQuotes++;return [];}
+   return [original];
   });
+  if(rejectedQuotes){
+   row.status='unknown';
+   row.explanation='Не удалось подтвердить оценку: '+rejectedQuotes+' цитат модели не совпали с исходным резюме и исключены. Исходное обоснование модели не используется; требуется повторная проверка этого пункта.';
+  }
   if(Object.keys(row).some(k=>!['claim_index','status','explanation','resume_quotes'].includes(k)))throw new Error('Unexpected assessment fields');
  }
  return [{json:{vacancy_id:source.vacancy_id,source_sha256:source.source_sha256,

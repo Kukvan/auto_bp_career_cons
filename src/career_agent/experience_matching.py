@@ -7,6 +7,7 @@ from .market import ManualVacancyService
 from .repository import RevisionConflict
 from .state import ExperienceComparison, _decode, utc_now
 from .vacancy_understanding import VacancyUnderstandingClient, UnderstandingError
+from .comparison_quality import review_comparison
 
 
 def digest(text):
@@ -40,6 +41,8 @@ def validate_saved_comparison(vacancy, resume):
             raise ValueError('Supported comparison needs resume evidence')
         if any(not quote.strip() or len(quote) > 10000 or quote not in resume for quote in row.resume_quotes):
             raise ValueError('Resume evidence must be an exact source quote')
+        if len(row.review_reasons) > 5 or any(not reason.strip() or len(reason) > 1000 for reason in row.review_reasons):
+            raise ValueError('Invalid content review reasons')
 
 
 def validate_comparison(response, vacancy, resume):
@@ -52,12 +55,34 @@ def validate_comparison(response, vacancy, resume):
     rows = response.get('assessments')
     if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
         raise UnderstandingError('Ожидались оценки задач и требований вакансии.')
+    if any(not isinstance(row, dict) or set(row) != {'claim_index','status','explanation','resume_quotes'} for row in rows):
+        raise UnderstandingError('Модель вернула неожиданные поля оценки.')
     try:
         result = _decode(ExperienceComparison, {**hashes, 'assessments': rows, 'generated_at': utc_now()}, 'experience_comparison')
         from copy import copy
         candidate = copy(vacancy)
         candidate.experience_comparison = result
         validate_saved_comparison(candidate, resume)
+        reviews = response.get('reviews')
+        if reviews is not None:
+            if not isinstance(reviews, list) or len(reviews) != len(rows):
+                raise ValueError('Incomplete content reviews')
+            by_index = {row.claim_index: row for row in result.assessments}
+            seen = set()
+            for review in reviews:
+                if (not isinstance(review, dict) or set(review) != {'claim_index','verdict','reasons'}
+                        or type(review['claim_index']) is not int or review['claim_index'] not in by_index
+                        or review['claim_index'] in seen or review['verdict'] not in ('supported','needs_review')):
+                    raise ValueError('Invalid content review')
+                reasons = review['reasons']
+                if (not isinstance(reasons, list) or len(reasons) > 5
+                        or any(not isinstance(reason,str) or not reason.strip() or len(reason)>1000 for reason in reasons)
+                        or (review['verdict']=='needs_review') != bool(reasons)):
+                    raise ValueError('Invalid review reasons')
+                seen.add(review['claim_index'])
+                by_index[review['claim_index']].review_reasons = reasons
+            result.content_reviewed = True
+        review_comparison(candidate)
     except (ValueError, TypeError):
         raise UnderstandingError('Сопоставление не прошло проверку полноты, структуры или цитат резюме.') from None
     return result
@@ -68,14 +93,24 @@ class ExperienceMatchingClient(VacancyUnderstandingClient):
         return self.request({'mode': 'compare', 'vacancy_id': vacancy.vacancy_id,
             'vacancy_text': vacancy.source_text, 'resume_text': resume,
             'claims': comparison_claims(vacancy), 'source_sha256': digest(vacancy.source_text),
+            'as_of_date': utc_now()[:10],
             'resume_sha256': digest(resume), 'claims_sha256': claims_digest(vacancy),
-            'prompt_version': 'experience-comparison-1', 'consent_external_llm': True,
+            'prompt_version': 'experience-comparison-quality-1', 'consent_external_llm': True,
             'consent_resume_matching': True})
 
 
 class ExperienceMatchingService:
     def __init__(self, repo, client):
         self.repo, self.client = repo, client
+
+    def review(self, case_id, revision, vacancy_id):
+        state = ManualVacancyService(self.repo)._case(case_id, revision)
+        vacancy = next((v for v in state.vacancies if v.vacancy_id == vacancy_id), None)
+        if not vacancy or not vacancy.experience_comparison or not state.intake:
+            raise ValueError('Нет сохранённого сопоставления для проверки.')
+        validate_saved_comparison(vacancy, state.intake.resume_text)
+        review_comparison(vacancy)
+        return self.repo.save(state, revision, f'experience-quality-{vacancy_id}-{revision}')
 
     def compare(self, case_id, revision, vacancy_id, *, consent):
         state = ManualVacancyService(self.repo)._case(case_id, revision)

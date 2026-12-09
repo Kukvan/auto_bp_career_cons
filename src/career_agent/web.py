@@ -127,12 +127,15 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
                 if self.path not in ('/api/create', '/api/revise', '/api/approve', '/api/analyze',
-                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search', '/api/vacancy/analyze', '/api/vacancy/compare-experience'):
+                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search', '/api/vacancy/analyze', '/api/vacancy/compare-experience', '/api/vacancy/review-experience'):
                     return self.reply(404, {'error': 'Операция не найдена.'})
-                if self.path in ('/api/vacancy/analyze', '/api/vacancy/compare-experience'):
+                if self.path in ('/api/vacancy/analyze', '/api/vacancy/compare-experience', '/api/vacancy/review-experience'):
                     if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int or not isinstance(data.get('vacancy_id'), str):
                         raise ValueError('Invalid case, revision or vacancy')
                     try:
+                        if self.path == '/api/vacancy/review-experience':
+                            saved = experience_service.review(data['case_id'], data['revision'], data['vacancy_id'])
+                            return self.reply(200, intake_summary(saved))
                         operation = experience_service.compare if self.path == '/api/vacancy/compare-experience' else vacancy_ai_service.analyze
                         saved = operation(data['case_id'], data['revision'], data['vacancy_id'],
                             consent=data.get('consent_external_llm') is True and (self.path == '/api/vacancy/analyze' or data.get('consent_resume_matching') is True))

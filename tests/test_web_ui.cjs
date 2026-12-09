@@ -166,6 +166,15 @@ setImmediate(()=>{
   assert.equal(vm.runInContext('vacancyAnalysisButtons[0].button.textContent',context),'Повторить анализ');
   elements.get('close-manual').onclick();
   assert.equal(elements.get('manual-dialog').hidden,true);
+  context.qualityRoot=new Element();
+  context.qualityVacancy={vacancy_id:'quality-example',understanding:{claims:[{kind:'requirement',text:'Python 3.10+',quote:'Python 3.10+'}]},
+    experience_comparison:{quality_version:'comparison-quality-1',content_reviewed:false,assessments:[{
+      claim_index:0,status:'full',explanation:'Есть Python, версия не указана.',resume_quotes:['Python'],
+      quality_flags:['Версия Python 3.10+ не подтверждена.'],review_reasons:[]}]}};
+  vm.runInContext('renderExperienceComparison(qualityRoot,qualityVacancy)',context);
+  assert(allText(context.qualityRoot).includes('Требует проверки · 1'));
+  assert(!allText(context.qualityRoot).includes('Подтверждается · 1'));
+  assert(allText(context.qualityRoot).includes('Версия Python 3.10+ не подтверждена.'));
   vm.runInContext('fill(null)',context);
   assert.equal(elements.get('profile').hidden,true);
   console.log('UI behavior checks passed');

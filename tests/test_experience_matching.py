@@ -73,6 +73,20 @@ class ExperienceMatchingTests(unittest.TestCase):
             v.vacancy_id, v.source_text + '\nPython')
         self.assertIsNone(edited.vacancies[0].experience_comparison)
 
+    def test_local_quality_review_uses_no_external_calls_and_keeps_model_status(self):
+        saved = self.compare()
+        row = saved.vacancies[0].experience_comparison.assessments[0]
+        row.explanation = 'Есть опыт, но часть необходимых сведений не указана.'
+        saved = self.repo.save(saved, saved.revision, 'test-inconsistent-status')
+        calls = self.client.calls
+        checked = self.service.review(saved.case_id, saved.revision, saved.vacancies[0].vacancy_id)
+        row = checked.vacancies[0].experience_comparison.assessments[0]
+        self.assertEqual(self.client.calls, calls)
+        self.assertEqual(row.status, 'full')
+        self.assertTrue(row.quality_flags)
+        self.assertIsNotNone(checked.vacancies[0].experience_comparison.quality_checked_at)
+        decode_case(checked.to_dict())
+
     def test_no_consent_or_configuration_means_no_call(self):
         with self.assertRaises(ValueError):
             self.compare(consent=False)
