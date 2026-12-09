@@ -15,6 +15,7 @@ const elements = new Map([...fs.readFileSync(path.join(root, 'index.html'), 'utf
 const context = vm.createContext({document:{getElementById:id=>elements.get(id),createElement:()=>new Element()},
   window:{addEventListener(){}},confirm:()=>true,
   fetch:async url=>({ok:true,json:async()=>url==='/api/session'?{token:'test'}:[]})});
+vm.runInContext(fs.readFileSync(path.join(root,'vacancy-ui.js'),'utf8'),context);
 vm.runInContext(fs.readFileSync(path.join(root,'app.js'),'utf8'),context);
 setImmediate(()=>{
   const state={case_id:'synthetic',revision:2,goal:{role:'NLP'},ready_for_analysis:true,
@@ -30,6 +31,15 @@ setImmediate(()=>{
       languages:[{label:'Английский',proficiency:'B2'},{label:'Русский',proficiency:null}],uncertainties:[]}};
   context.testState=state;
   vm.runInContext('fill(testState)',context);
+  assert.equal(elements.get('panel-resume').hidden,false);
+  assert.equal(elements.get('panel-vacancies').hidden,true);
+  elements.get('tab-vacancies').onclick();
+  assert.equal(elements.get('panel-resume').hidden,true);
+  assert.equal(elements.get('panel-vacancies').hidden,false);
+  elements.get('tab-comparison').onclick();
+  assert.equal(elements.get('panel-vacancies').hidden,true);
+  assert.equal(elements.get('panel-comparison').hidden,false);
+  elements.get('tab-resume').onclick();
   assert.equal(elements.get('analyze').hidden,false);
   assert.equal(elements.get('analyze').disabled,true);
   elements.get('external-consent').checked=true;
@@ -62,7 +72,7 @@ setImmediate(()=>{
   vm.runInContext('fill(testState)',context);
   assert.equal(elements.get('market').hidden,false);
   assert.equal(elements.get('compare').disabled,false);
-  const marketText=allText(elements.get('market-results'));
+  const marketText=allText(elements.get('comparison-results'));
   assert(marketText.includes('Нужно уточнить'));
   assert(marketText.some(text=>text.includes('1 / 2 · неизвестно 1')));
   assert(marketText.includes('Полная занятость'));
@@ -92,6 +102,60 @@ setImmediate(()=>{
   vm.runInContext('fill(testState)',context);
   assert.equal(elements.get('analyze').hidden,true);
   assert.equal(elements.get('external-consent').checked,false);
+  state.goal.approved_at='2026-12-01';
+  state.vacancies=[{vacancy_id:'hh-123',title:'RSS NLP',source_url:'https://hh.ru/vacancy/123',
+    import_method:'hh_rss',source_text:'Brief only',requirements:[],extraction_warnings:[]}];
+  state.comparisons=[];state.matches=[];state.gaps=[];
+  vm.runInContext('fill(testState)',context);
+  assert.equal(elements.get('compare').disabled,true);
+  assert.equal(elements.get('rss-search').disabled,true);
+  elements.get('rss-consent').checked=true;
+  vm.runInContext('controls()',context);
+  assert.equal(elements.get('rss-search').disabled,false);
+  assert(allText(elements.get('market-results')).includes('Добавить описание'));
+  // A large collection renders one page and descriptions only when opened.
+  state.vacancies=Array.from({length:1000},(_,index)=>({vacancy_id:'page-'+index,
+    title:'Role '+index,employer_name:'Employer '+index,import_method:'manual',
+    source_url:'https://example.invalid/'+index,source_text:'Обязанности:\nRecall@5 89%; MRR 94%.\nТребования:\nPython',
+    requirements:[],extraction_warnings:[],conditions:{income:{status:'stated',value:'200000 RUB'}}}));
+  vm.runInContext('fill(testState)',context);
+  const grid=()=>elements.get('market-results').children.find(child=>child.className==='vacancy-grid');
+  assert.equal(grid().children.length,10);
+  assert(allText(grid()).includes('Role 0'));
+  assert(!allText(grid()).includes('Role 10'));
+  assert(allText(elements.get('market-results')).includes('1–10 из 1000'));
+  const first=grid().children[0];
+  const actions=first.children[0].children[1];
+  assert(actions.children.some(child=>child.textContent==='Удалить'));
+  const description=first.children.find(child=>child.className==='vacancy-description');
+  assert.equal(description.children[1].children.length,0);
+  description.open=true;description.ontoggle();
+  assert(allText(description).includes('Recall@5 89%; MRR 94%.'));
+  assert(allText(description).includes('Требования'));
+  vm.runInContext('vacancyPage=100; renderMarket(testState)',context);
+  assert.equal(grid().children.length,10);
+  assert(allText(grid()).includes('Role 999'));
+  elements.get('vacancy-filter').value='Role 999';elements.get('vacancy-filter').oninput();
+  assert.equal(grid().children.length,1);
+  assert(allText(grid()).includes('Role 999'));
+  elements.get('vacancy-filter').value='';elements.get('vacancy-filter').oninput();
+  elements.get('vacancy-source').value='rss';elements.get('vacancy-source').onchange();
+  assert.equal(elements.get('source-rss').hidden,false);
+  assert.equal(elements.get('source-trud').hidden,true);
+  assert.equal(elements.get('source-hh').hidden,true);
+  elements.get('open-manual').onclick();
+  assert.equal(elements.get('manual-dialog').hidden,false);
+  elements.get('vacancy-work_format').value='Удалённо';
+  elements.get('vacancy-working_hours').value='8';
+  elements.get('vacancy-schedule').value='5/2';
+  elements.get('vacancy-text').value='Обязанности:\nRAG latency 1–2 секунды\nТребования:\nPython';
+  const compiled=vm.runInContext('manualText()',context);
+  assert(compiled.includes('Формат работы: Удалённо'));
+  assert(compiled.includes('Рабочие часы: 8'));
+  assert(compiled.includes('График: 5/2'));
+  assert(compiled.includes('RAG latency 1–2 секунды'));
+  elements.get('close-manual').onclick();
+  assert.equal(elements.get('manual-dialog').hidden,true);
   vm.runInContext('fill(null)',context);
   assert.equal(elements.get('profile').hidden,true);
   console.log('UI behavior checks passed');

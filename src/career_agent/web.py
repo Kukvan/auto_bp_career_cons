@@ -16,6 +16,8 @@ from .candidate import N8nProfileClient, ProfileResponseError, validate_profile
 from .market import ManualVacancyService, invalidate_comparison
 from .matching import MatchingService
 from .hh import HHClient, HHCollectionService, HHError, HHFilters
+from .hh_rss import RSSClient, RSSFilters, RSSCollectionService
+from .trudvsem import TrudClient, TrudFilters, TrudCollectionService
 from .repository import CaseRepository, RevisionConflict, EventConflict
 from .state import CareerGoal, _decode, utc_now
 
@@ -24,7 +26,7 @@ STATIC = Path(__file__).parent / 'static'
 DEFAULT_ANALYSIS_WEBHOOK = ''
 
 
-def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_client=None):
+def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_client=None, rss_client=None, trud_client=None):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     repo = CaseRepository(db_path)
     service = IntakeService(repo)
@@ -32,6 +34,8 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
     matching_service = MatchingService(repo)
     hh = hh_client if hh_client is not None else HHClient.from_env()
     hh_service = HHCollectionService(repo, hh)
+    rss_service = RSSCollectionService(repo, rss_client if rss_client is not None else RSSClient())
+    trud_service = TrudCollectionService(repo, trud_client if trud_client is not None else TrudClient())
     analysis_webhook = os.environ.get('CAREER_N8N_WEBHOOK_URL', DEFAULT_ANALYSIS_WEBHOOK)
     client = profile_client if profile_client is not None else N8nProfileClient(analysis_webhook)
     token = secrets.token_urlsafe(32)
@@ -69,8 +73,8 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
             if not self.allowed():
                 return
             url = urlsplit(self.path)
-            assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-                      '/style.css': ('style.css', 'text/css')}
+            assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/vacancy-ui.js': ('vacancy-ui.js', 'text/javascript'),
+                      '/style.css': ('style.css', 'text/css'), '/vacancy-ui.css': ('vacancy-ui.css', 'text/css')}
             if url.path in assets:
                 filename, mime = assets[url.path]
                 return self.reply(200, (STATIC / filename).read_bytes(), mime + '; charset=utf-8')
@@ -115,14 +119,16 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
                 if self.path not in ('/api/create', '/api/revise', '/api/approve', '/api/analyze',
-                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search'):
+                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search'):
                     return self.reply(404, {'error': 'Операция не найдена.'})
-                if self.path == '/api/hh/search':
+                if self.path in ('/api/hh/search', '/api/hh/rss', '/api/trudvsem/search'):
                     if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int:
                         raise ValueError('Некорректный кейс или версия.')
                     try:
-                        filters = _decode(HHFilters, data.get('filters'), 'hh_filters')
-                        saved = hh_service.collect(data['case_id'], data['revision'], filters,
+                        is_rss = self.path == '/api/hh/rss'
+                        is_trud = self.path == '/api/trudvsem/search'
+                        filters = _decode(TrudFilters if is_trud else RSSFilters if is_rss else HHFilters, data.get('filters'), 'hh_filters')
+                        saved = (trud_service if is_trud else rss_service if is_rss else hh_service).collect(data['case_id'], data['revision'], filters,
                                                    consent=data.get('consent_external_search') is True)
                     except (RevisionConflict, EventConflict):
                         raise

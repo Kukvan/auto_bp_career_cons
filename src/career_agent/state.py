@@ -105,7 +105,7 @@ class Vacancy:
     employer_name: str = ''
     source_text: str = ''
     extraction_warnings: list[str] = field(default_factory=list)
-    import_method: Literal['unknown', 'manual', 'hh_api'] = 'unknown'
+    import_method: Literal['unknown', 'manual', 'hh_api', 'hh_rss', 'hh_rss_manual', 'trudvsem_api'] = 'unknown'
     source_url: str | None = None
     employer_id: str | None = None
     collected_at: str | None = None
@@ -440,7 +440,7 @@ def decode_case(data: dict) -> CaseState:
                 raise ValueError('Vacancy condition evidence must exist in original text')
         if len({r.skill_id for r in vacancy.requirements}) != len(vacancy.requirements):
             raise ValueError('Duplicate vacancy requirement')
-        if vacancy.import_method == 'manual' and any(
+        if vacancy.import_method in ('manual', 'hh_rss_manual') and any(
             r.match_basis != 'mention' or r.min_level is not None
             or not r.source_text or r.source_text not in vacancy.source_text
             or r.source_url != vacancy.source_url for r in vacancy.requirements

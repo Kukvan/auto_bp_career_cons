@@ -4,14 +4,14 @@ import re
 from .state import ConditionCheck, Evidence, VacancyConditions
 
 LABELS = {
-    'income': ('уровень дохода', 'заработная плата', 'зарплата', 'доход', 'salary'),
+    'income': ('уровень дохода', 'предполагаемый уровень месячного дохода', 'заработная плата', 'зарплата', 'доход', 'salary'),
     'experience': ('опыт работы', 'требуемый опыт работы', 'требуемый опыт', 'experience required'),
     'employment_type': ('тип занятости', 'занятость', 'employment type'),
     'contract_type': ('оформление', 'тип договора', 'contract type'),
     'schedule': ('график работы', 'график', 'schedule'),
     'working_hours': ('рабочие часы', 'часов в день', 'working hours'),
     'work_format': ('формат работы', 'формат', 'work format'),
-    'location': ('место работы', 'город', 'локация', 'адрес', 'location'),
+    'location': ('место работы', 'регион', 'город', 'локация', 'адрес', 'location'),
 }
 UNSPECIFIED = re.compile(r'не указан|не раскрыт|по договор[её]нности|not (?:specified|disclosed)', re.IGNORECASE)
 EMPLOYMENT = {'full': ('полная занятость', 'полная', 'full-time'),
@@ -23,7 +23,7 @@ CONTRACTS = {'employment': ('трудовой договор',), 'civil': ('гп
 FORMATS = {'remote': (r'удал[её]н\w*', r'remote'), 'hybrid': (r'гибрид\w*', r'hybrid'),
            'onsite': (r'офис\w*', r'на месте работодателя', r'on.?site')}
 CITY_PATTERNS = {'spb': r'санкт[ -]петербург|\bспб\b|saint petersburg',
-                 'moscow': r'москва|moscow', 'novosibirsk': r'новосибирск|novosibirsk'}
+                 'moscow': r'москва|moscow|московская область', 'novosibirsk': r'новосибирск|novosibirsk'}
 
 
 def _norm(value):

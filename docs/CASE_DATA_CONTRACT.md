@@ -4,6 +4,21 @@
 
 ## Минимальные сущности
 
+Работа России: import_method=trudvsem_api, provider_vacancy_id с префиксом trud-.
+source_text содержит доступные условия, обязанности и текст requirements; поля
+skills не становятся обязательными требованиями. source_payload_json сохраняет
+использованные исходные API-поля без контактов рекрутера; evidence условий и
+сравнения имеет source_type=trudvsem_api_rendered. Согласие и ограниченный отчёт
+сохраняются через vacancy_search_report с provider=trudvsem_api в filters_json.
+
+Временный RSS: Vacancy.import_method=hh_rss означает краткую карточку без
+requirements; она исключена из matching. source_payload_json сохраняет исходные
+RSS-поля title/link/description/pubDate, collected_at — время получения.
+После вставки пользователем описания import_method=hh_rss_manual,
+source_status=unverified; требования извлекаются из вставленного текста.
+Повторный RSS-поиск не перезаписывает существующие вакансии. Отчёт поиска
+помечает provider=hh_rss в filters_json. Согласие фиксируется до GET к ленте.
+
 HH API: Vacancy.import_method=hh_api, provider_vacancy_id — ID HH; source_status
 observed означает полученный API-ответ. source_text — представление структурированных
 условий и HTML-description в текстовом виде, с сохранением чисел/единиц;

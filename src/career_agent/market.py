@@ -95,10 +95,14 @@ def summarize_market(vacancies):
     limitations = [
         'Разбор словарный: обязанности, альтернативы и неизвестные формулировки не оцениваются семантически.',
         'Статистика относится только к добавленным вакансиям и не представляет весь рынок.']
-    if any(v.import_method != 'hh_api' for v in vacancies):
+    if any(v.import_method in ('manual', 'hh_rss_manual') for v in vacancies):
         limitations.append('Есть вакансии ручного ввода: их URL и актуальность страниц не проверены.')
     if any(v.import_method == 'hh_api' for v in vacancies):
         limitations.append('Есть вакансии официального HH API; актуальность относится к collected_at, выборка ограничена фильтрами и лимитами сбора.')
+    if any(v.import_method == 'hh_rss' for v in vacancies):
+        limitations.append('Есть краткие RSS-карточки без полного описания: они исключены из сравнения требований.')
+    if any(v.import_method == 'trudvsem_api' for v in vacancies):
+        limitations.append('Источник: портал Работа России, trudvsem.ru. Получены опубликованные API-поля; выборка ограничена поисковым запросом и лимитом.')
     employers = {v.employer_id for v in vacancies if v.employer_id}
     if len(vacancies) < 5:
         limitations.append('Малая выборка: менее 5 вакансий (эвристический порог, не статистическая гарантия).')
@@ -171,11 +175,14 @@ class ManualVacancyService:
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
             raise ValueError('Укажите полный текст вакансии до 100 000 символов.')
         state = self._case(case_id, revision)
-        vacancy = next((v for v in state.vacancies if v.vacancy_id == vacancy_id and v.import_method == 'manual'), None)
+        vacancy = next((v for v in state.vacancies if v.vacancy_id == vacancy_id and v.import_method in ('manual', 'hh_rss', 'hh_rss_manual')), None)
         if vacancy is None:
             raise ValueError('Ручная вакансия не найдена.')
         if vacancy.source_text == text:
             return state
+        if vacancy.import_method in ('hh_rss', 'hh_rss_manual'):
+            vacancy.import_method = 'hh_rss_manual'
+            vacancy.source_status = 'unverified'
         vacancy.source_text = text
         vacancy.collected_at = utc_now()
         vacancy.requirements, vacancy.extraction_warnings = extract_requirements(text, vacancy.source_url)

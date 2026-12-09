@@ -2,3 +2,5 @@
 .skill-tags{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0}.skill-tags li{margin:0;padding:6px 12px;border:1px solid #d5e2e8;border-radius:20px;background:#f3f8f7;color:#23584e}
 .vacancy-card{border-top:1px solid #dce5ed;margin-top:24px;padding-top:20px}.table-scroll{overflow:auto}table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14px}th,td{text-align:left;padding:10px;border-bottom:1px solid #dce5ed;vertical-align:top}#vacancy-form{margin-top:22px}
 select{display:block;width:100%;margin-top:7px;padding:11px 12px;border:1px solid #c5d3df;border-radius:7px;font:inherit;background:white;color:#17283f}.condition-conflict{color:#8f342c;font-weight:600}
+
+.journey{overflow-x:auto;gap:12px}.journey [role=tab]{border:0;border-radius:0;background:transparent;color:#60758a;padding:12px 16px;white-space:nowrap}.journey [role=tab].active{color:#17695e;border-bottom:3px solid #218476}.journey [role=tab]:focus-visible{outline:2px solid #218476;outline-offset:-3px}
