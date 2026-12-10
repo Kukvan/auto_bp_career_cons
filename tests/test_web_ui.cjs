@@ -245,6 +245,10 @@ setImmediate(async()=>{
   vm.runInContext('fill(saved)',context);
   assert.equal(vm.runInContext('rankingRunning',context),false);
   assert(elements.get('ranking-progress').textContent.includes('Проверьте n8n'));
+  assert.equal(elements.get('rank-retry').hidden,false);
+  saved.ranking_job.attempt=3;
+  vm.runInContext('fill(saved)',context);
+  assert.equal(elements.get('rank-retry').disabled,true);
   vm.runInContext('fill(null)',context);
   assert.equal(elements.get('profile').hidden,true);
   console.log('UI behavior checks passed');

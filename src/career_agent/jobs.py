@@ -5,8 +5,21 @@ from uuid import uuid4
 from .repository import RevisionConflict
 from .state import utc_now
 from .experience_matching import validate_saved_comparison
+from .vacancy_understanding import UnderstandingError
 
 ACTIVE = ('running', 'stopping')
+ERRORS = {
+    'workflow_error': 'n8n завершил workflow с ошибкой. Откройте execution и проверьте красный узел.',
+    'webhook_not_found': 'Webhook не найден. Проверьте публикацию workflow и production URL.',
+    'access_denied': 'n8n отклонил доступ. Проверьте авторизацию webhook.',
+    'rate_limit': 'Достигнут лимит запросов. Повторите вручную позднее.',
+    'http_error': 'n8n вернул ошибку HTTP. Проверьте журнал workflow.',
+    'timeout': 'Нет ответа за 120 секунд. Workflow может ещё выполняться: проверьте n8n перед повтором.',
+    'connection_error': 'Соединение с n8n потеряно. Проверьте доступность и execution перед повтором.',
+    'invalid_json': 'Получен некорректный JSON. Проверьте ответ модели и узел ответа n8n.',
+    'invalid_response': 'Ответ не прошёл проверку структуры, полноты или цитат. Проверьте workflow.',
+    'case_changed': 'Кейс изменён; обновите данные перед продолжением.',
+    'internal_error': 'Шаг не завершён из-за внутренней ошибки. Проверьте сервер.'}
 
 
 class BackgroundJobs:
@@ -36,7 +49,7 @@ class BackgroundJobs:
             return bool(db.execute('UPDATE jobs SET status=?,payload=? WHERE job_id=?',
                 (job['status'], json.dumps(job, ensure_ascii=False), job['job_id'])).rowcount)
 
-    def start(self, case_id, revision, *, consent, force=False):
+    def start(self, case_id, revision, *, consent, force=False, retry_job_id=None):
         if consent is not True:
             raise ValueError('Подтвердите внешнюю обработку резюме и вакансий.')
         with self.lock:
@@ -50,11 +63,25 @@ class BackgroundJobs:
             if not self.analysis.client.configured or not self.comparison.client.configured:
                 raise ValueError('AI-анализ не настроен.')
             ids = [v.vacancy_id for v in s.vacancies if v.import_method != 'hh_rss']
+            steps = ['analyze', 'compare']
+            attempt = 1
+            if retry_job_id is not None:
+                previous = self.latest(case_id)
+                if (not previous or previous['job_id'] != retry_job_id or previous['status'] != 'failed'
+                        or previous.get('step') not in steps or previous.get('current_vacancy') not in ids):
+                    raise ValueError('Нет подходящего неудачного шага для повтора.')
+                attempt = previous.get('attempt', 1) + 1
+                if attempt > 3:
+                    raise ValueError('Достигнут предел: три попытки. Исправьте причину ошибки перед новым подбором.')
+                ids = [previous['current_vacancy']]
+                steps = ['compare'] if previous['step'] == 'compare' else steps
+                force = True
             if not 0 < len(ids) <= 50:
                 raise ValueError('Требуется от 1 до 50 полных описаний вакансий.')
             job = dict(job_id=uuid4().hex, case_id=case_id, status='running', revision=revision,
                 vacancy_ids=ids, completed=0, total=len(ids), current_vacancy=None, step=None,
-                steps=[], force=force, consent=True, error=None, created_at=utc_now(), updated_at=utc_now())
+                steps=[], planned_steps=steps, attempt=attempt, retry_of=retry_job_id,
+                force=force, consent=True, error=None, error_code=None, created_at=utc_now(), updated_at=utc_now())
             with self.repo._connection() as db:
                 db.execute('BEGIN IMMEDIATE')
                 if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','stopping')").fetchone():
@@ -89,7 +116,8 @@ class BackgroundJobs:
                     self.update(job)
                     return
                 job['current_vacancy'] = vacancy_id
-                for step in ('analyze', 'compare'):
+                for step in job.get('planned_steps', ['analyze', 'compare']):
+                    job['step'] = step
                     if self.stopping(job):
                         job['status'] = 'stopped'
                         self.update(job)
@@ -136,6 +164,7 @@ class BackgroundJobs:
         except Exception as exc:
             job['status'] = 'failed'
             # Never persist arbitrary exception text which may include resume or provider data.
-            job['error'] = ('Кейс изменён; обновите данные перед продолжением.' if isinstance(exc, RevisionConflict)
-                else 'Шаг не завершён. Проверьте execution n8n перед повтором. Успешные результаты сохранены; автоматического повтора нет.')
+            code = 'case_changed' if isinstance(exc, RevisionConflict) else getattr(exc, 'code', 'invalid_response') if isinstance(exc, UnderstandingError) else 'internal_error'
+            job['error_code'] = code if code in ERRORS else 'internal_error'
+            job['error'] = ERRORS[job['error_code']] + ' Успешные результаты сохранены; автоматического повтора нет.'
         self.update(job)

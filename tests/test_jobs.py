@@ -75,6 +75,32 @@ class JobTests(unittest.TestCase):
         self.assertEqual(self.finish()['status'], 'stopped')
         self.assertIsNotNone(self.f.repo.get(job['case_id']).vacancies[0].experience_comparison)
 
+    def test_targeted_retry_skips_successful_extraction(self):
+        def fail():raise UnderstandingError('private output', 'invalid_json')
+        self.f.client.callback=fail
+        self.start();failed=self.finish()
+        self.assertEqual(failed['error_code'],'invalid_json')
+        def forbidden(v):raise AssertionError('Successful extraction must not be repeated')
+        self.analysis.client.analyze=forbidden
+        self.f.client.callback=None
+        self.start(retry_job_id=failed['job_id'])
+        saved=self.finish()
+        self.assertEqual(saved['status'],'completed')
+        self.assertEqual(saved['planned_steps'],['compare'])
+        self.assertEqual(saved['attempt'],2)
+        self.assertEqual(saved['retry_of'],failed['job_id'])
+
+    def test_retry_chain_is_bounded_and_other_jobs_cannot_be_retried(self):
+        def fail():raise UnderstandingError('private output', 'timeout')
+        self.f.client.callback=fail
+        self.start();job=self.finish()
+        for attempt in (2,3):
+            self.start(retry_job_id=job['job_id']);job=self.finish()
+            self.assertEqual(job['attempt'],attempt)
+        with self.assertRaises(ValueError):self.start(retry_job_id=job['job_id'])
+        with self.assertRaises(ValueError):self.start(retry_job_id='unrelated-job')
+        self.assertEqual(self.f.client.calls,3)
+
     def test_restart_marks_running_interrupted_without_external_call(self):
         self.start(); job = self.finish()
         job['status'] = 'running'; self.jobs.update(job)

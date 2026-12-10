@@ -147,10 +147,12 @@ function initVacancyUI(){
 function openManualDialog(){
  $('manual-title').textContent=editingVacancyId?'Редактирование вакансии':'Добавить вакансию';
  const dialog=$('manual-dialog');dialog.hidden=false;
- if(dialog.showModal&&!dialog.open)dialog.showModal();
+ $('search-controls').open=false;
+ $('open-manual').setAttribute?.('aria-expanded','true');
+ dialog.scrollIntoView?.({behavior:'smooth',block:'start'});
  $('vacancy-title').focus?.();
 }
-function closeManualDialog(){if(busy)return;$('manual-dialog').close?.();$('manual-dialog').hidden=true;}
+function closeManualDialog(){if(busy)return;$('manual-dialog').hidden=true;$('open-manual').setAttribute?.('aria-expanded','false');}
 function manualText(){
  const body=$('vacancy-text').value.trim();
  if(!body)throw Error('Добавьте описание вакансии: обязанности, требования и условия.');
@@ -203,7 +205,12 @@ function updateRankingControls(){
  $('ranking-consent').disabled=busy;
  $('ranking-force').disabled=busy;
  $('ranking-consent').onchange=controls;
- $('rank-start').onclick=runRanking;
+ $('rank-start').onclick=()=>runRanking();
+ const job=current?.ranking_job;
+ $('rank-retry').textContent='Повторить проблемную вакансию';
+ $('rank-retry').hidden=job?.status!=='failed'||!job.current_vacancy;
+ $('rank-retry').disabled=busy||dirty||!ready||!$('ranking-consent').checked||(job?.attempt||1)>=3;
+ $('rank-retry').onclick=()=>runRanking(job.job_id);
  $('rank-stop').onclick=stopRanking;
 }
 function conditionLabel(field){return {income:'доход',location:'город',work_format:'формат работы',employment_type:'занятость',contract_type:'оформление',schedule:'график',working_hours:'часы'}[field]||field;}
@@ -263,11 +270,11 @@ function openVacancyCard(id){
  setView('vacancies');renderMarket(current);controls();
  const card=$('vacancy-card-'+id);card?.scrollIntoView?.({behavior:'smooth',block:'start'});card?.focus?.({preventScroll:true});
 }
-async function runRanking(){
+async function runRanking(retryJobId=null){
  if(busy||dirty||!current||!$('ranking-consent').checked)return;
  const caseId=current.case_id;busy=true;controls();
  try{
-  await api('/api/ranking/start',{case_id:caseId,revision:current.revision,force:$('ranking-force').checked,consent_external_llm:true,consent_resume_matching:true});
+  await api('/api/ranking/start',{case_id:caseId,revision:current.revision,force:$('ranking-force').checked,retry_job_id:retryJobId,consent_external_llm:true,consent_resume_matching:true});
   fill(await api('/api/case?id='+encodeURIComponent(caseId)));
  }catch(e){message(e.message,true);}
  finally{busy=rankingRunning;$('ranking-force').checked=false;controls();}
@@ -280,7 +287,7 @@ function syncRankingJob(state){
  if(job){
   const statuses={running:'Выполняется на сервере',stopping:'Останавливается после текущего запроса',completed:'Готово',failed:'Ошибка',stopped:'Остановлено',interrupted:'Прервано перезапуском сервера'};
   const v=state.vacancies.find(v=>v.vacancy_id===job.current_vacancy);
-  $('ranking-progress').textContent=(statuses[job.status]||job.status)+' · '+job.completed+' / '+job.total+(v?' · '+v.title:'')+(job.step?' · '+(job.step==='analyze'?'разбор вакансии':'сопоставление с резюме'):'')+(job.error?' · '+job.error:'');
+  $('ranking-progress').textContent=(statuses[job.status]||job.status)+' · '+job.completed+' / '+job.total+(v?' · '+v.title:'')+(job.step?' · '+(job.step==='analyze'?'разбор вакансии':'сопоставление с резюме'):'')+(job.error?' · '+job.error:'')+(job.attempt?' · попытка '+job.attempt+' / 3':'');
  }
  if(rankingRunning&&!jobPollTimer&&typeof setTimeout==='function'){
   const caseId=state.case_id;

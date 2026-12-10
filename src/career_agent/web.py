@@ -150,9 +150,11 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                         return self.reply(200, jobs.stop(data['case_id'], data['job_id']))
                     if type(data.get('revision')) is not int or type(data.get('force', False)) is not bool:
                         raise ValueError('Некорректная версия или режим.')
+                    if data.get('retry_job_id') is not None and not isinstance(data['retry_job_id'], str):
+                        raise ValueError('Некорректное задание для повтора.')
                     return self.reply(202, jobs.start(data['case_id'], data['revision'],
                         consent=data.get('consent_external_llm') is True and data.get('consent_resume_matching') is True,
-                        force=data.get('force', False)))
+                        force=data.get('force', False), retry_job_id=data.get('retry_job_id')))
                 if self.path == '/api/case/delete':
                     if (not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int
                             or data.get('confirmed') is not True):

@@ -15,7 +15,9 @@ PROMPT_VERSION = 'vacancy-understanding-1'
 
 
 class UnderstandingError(ValueError):
-    pass
+    def __init__(self, message, code='invalid_response'):
+        super().__init__(message)
+        self.code = code
 
 
 def configured_webhook():
@@ -77,13 +79,14 @@ class VacancyUnderstandingClient:
                 message = 'n8n отклонил доступ к webhook. Проверьте настройки авторизации workflow.'
             else:
                 message = f'n8n вернул HTTP {exc.code}. Разбор не сохранён; повтор не выполнялся.'
-            raise UnderstandingError(message) from None
+            code = 'workflow_error' if exc.code == 500 else 'webhook_not_found' if exc.code == 404 else 'access_denied' if exc.code in (401, 403) else 'rate_limit' if exc.code == 429 else 'http_error'
+            raise UnderstandingError(message, code) from None
         except TimeoutError:
-            raise UnderstandingError('n8n не вернул результат за 120 секунд. Проверьте выполнение в n8n перед повтором, чтобы не запустить анализ дважды.') from None
+            raise UnderstandingError('n8n не вернул результат за 120 секунд. Проверьте выполнение в n8n перед повтором, чтобы не запустить анализ дважды.', 'timeout') from None
         except (json.JSONDecodeError, UnicodeDecodeError):
-            raise UnderstandingError('n8n вернул некорректный JSON. Проверьте узел ответа workflow.') from None
+            raise UnderstandingError('n8n вернул некорректный JSON. Проверьте узел ответа workflow.', 'invalid_json') from None
         except (URLError, OSError):
-            raise UnderstandingError('Не удалось установить соединение с n8n. Разбор не сохранён; повтор не выполнялся.') from None
+            raise UnderstandingError('Не удалось установить соединение с n8n. Разбор не сохранён; повтор не выполнялся.', 'connection_error') from None
 
 
 def validate_understanding(result, vacancy):

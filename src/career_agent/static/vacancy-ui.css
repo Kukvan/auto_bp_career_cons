@@ -8,3 +8,4 @@
 
 .experience-group.review>h4{color:#955c00}.experience-group.review .experience-assessment{border-left:3px solid #d5a339}
 .ranking-table{min-width:1050px}.ranking-table caption{text-align:left;padding:12px 0;color:#526b80}.ranking-table td{min-width:70px}.ranking-table td:nth-child(2){min-width:180px}.ranking-table details{min-width:150px}.focused-vacancy{outline:3px solid #218476;outline-offset:4px;scroll-margin-top:24px}
+#manual-dialog{width:100%;max-height:none;margin:20px 0;background:white;box-shadow:none;scroll-margin-top:20px}#manual-dialog>.vacancy-toolbar{position:static}
