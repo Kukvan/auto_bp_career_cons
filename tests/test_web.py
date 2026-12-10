@@ -100,6 +100,12 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.request('POST', '/api/create', body)[0], 400)
         self.assertEqual(self.request('GET', '/api/cases')[1], [])
 
+    def test_background_job_requires_explicit_consents(self):
+        _, created = self.request('POST', '/api/create', self.payload())
+        body = dict(case_id=created['case_id'], revision=created['revision'])
+        self.assertEqual(self.request('POST', '/api/ranking/start', body)[0], 400)
+        self.assertEqual(self.request('GET', '/api/case?id='+created['case_id'])[1]['ranking_job'], None)
+
     def test_host_origin_and_token_guards(self):
         self.assertEqual(self.request('GET', '/api/session', headers={'Host': 'evil.example'})[0], 403)
         self.assertEqual(self.request('GET', '/api/cases', headers={'X-Local-Token': 'wrong'})[0], 403)

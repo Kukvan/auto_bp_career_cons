@@ -182,7 +182,7 @@ function updateRankingControls(){
  $('ranking-force').disabled=busy;
  $('ranking-consent').onchange=controls;
  $('rank-start').onclick=runRanking;
- $('rank-stop').onclick=()=>{rankingStop=true;$('ranking-progress').textContent='Остановка после текущего запроса…';};
+ $('rank-stop').onclick=stopRanking;
 }
 function conditionLabel(field){return {income:'доход',location:'город',work_format:'формат работы',employment_type:'занятость',contract_type:'оформление',schedule:'график',working_hours:'часы'}[field]||field;}
 function renderRanking(state){
@@ -243,26 +243,36 @@ function openVacancyCard(id){
 }
 async function runRanking(){
  if(busy||dirty||!current||!$('ranking-consent').checked)return;
- const force=$('ranking-force').checked;
- const caseId=current.case_id,ids=current.vacancies.filter(v=>v.import_method!=='hh_rss').map(v=>v.vacancy_id);
- if(!ids.length){message('Нет полных описаний для анализа.',true);return;}
- rankingRunning=true;rankingStop=false;busy=true;controls();let completed=0;
+ const caseId=current.case_id;busy=true;controls();
  try{
-  for(const id of ids){
-   if(rankingStop)break;
-   let vacancy=current.vacancies.find(v=>v.vacancy_id===id);
-   $('ranking-progress').textContent='Вакансия '+(completed+1)+' / '+ids.length+': '+vacancy.title;
-   if(force||!vacancy.understanding){await api('/api/vacancy/analyze',{case_id:caseId,revision:current.revision,vacancy_id:id,consent_external_llm:true});vacancyAnalysisStates.set(analysisKey(vacancy),{status:'done',message:'AI-разбор сохранён при пакетном подборе.'});fill(await api('/api/case?id='+encodeURIComponent(caseId)));}
-   if(rankingStop)break;
-   vacancy=current.vacancies.find(v=>v.vacancy_id===id);
-   if((force||!vacancy.experience_comparison||current.vacancy_ranking?.find(r=>r.vacancy_id===id)?.status==='stale')&&vacancy.understanding.claims.some(c=>c.kind==='task'||c.kind==='requirement')){
-    await api('/api/vacancy/compare-experience',{case_id:caseId,revision:current.revision,vacancy_id:id,consent_external_llm:true,consent_resume_matching:true});vacancyAnalysisStates.set(analysisKey(vacancy)+':compare',{status:'done',message:'Сопоставление сохранено при пакетном подборе.'});fill(await api('/api/case?id='+encodeURIComponent(caseId)));
-   }
-   completed++;
-  }
-  $('ranking-progress').textContent=(rankingStop?'Остановлено.':'Готово.')+' Обработано '+completed+' / '+ids.length+'. Результаты сохранены.';
- }catch(e){try{fill(await api('/api/case?id='+encodeURIComponent(caseId)));}catch{}$('ranking-progress').textContent='Остановлено: '+e.message+' Повтор не выполнялся. Уже полученные результаты сохранены.';}
- finally{rankingRunning=false;busy=false;$('ranking-force').checked=false;controls();await refreshList().catch(()=>{});}
+  await api('/api/ranking/start',{case_id:caseId,revision:current.revision,force:$('ranking-force').checked,consent_external_llm:true,consent_resume_matching:true});
+  fill(await api('/api/case?id='+encodeURIComponent(caseId)));
+ }catch(e){message(e.message,true);}
+ finally{busy=rankingRunning;$('ranking-force').checked=false;controls();}
+}
+let jobPollTimer=null;
+function syncRankingJob(state){
+ const job=state?.ranking_job;
+ const wasRunning=rankingRunning;rankingRunning=!!job&&['running','stopping'].includes(job.status);
+ if(rankingRunning||wasRunning)busy=rankingRunning;
+ if(job){
+  const statuses={running:'Выполняется на сервере',stopping:'Останавливается после текущего запроса',completed:'Готово',failed:'Ошибка',stopped:'Остановлено',interrupted:'Прервано перезапуском сервера'};
+  const v=state.vacancies.find(v=>v.vacancy_id===job.current_vacancy);
+  $('ranking-progress').textContent=(statuses[job.status]||job.status)+' · '+job.completed+' / '+job.total+(v?' · '+v.title:'')+(job.step?' · '+(job.step==='analyze'?'разбор вакансии':'сопоставление с резюме'):'')+(job.error?' · '+job.error:'');
+ }
+ if(rankingRunning&&!jobPollTimer&&typeof setTimeout==='function'){
+  const caseId=state.case_id;
+  jobPollTimer=setTimeout(async()=>{
+   jobPollTimer=null;if(current?.case_id!==caseId)return;
+   try{fill(await api('/api/case?id='+encodeURIComponent(caseId)));}
+   catch(e){$('ranking-progress').textContent='Не удалось обновить статус. Задание может продолжаться на сервере. Обновите страницу.';}
+  },2000);
+ }
+}
+async function stopRanking(){
+ const job=current?.ranking_job;if(!job)return;
+ try{await api('/api/ranking/stop',{case_id:current.case_id,job_id:job.job_id});fill(await api('/api/case?id='+encodeURIComponent(current.case_id)));}
+ catch(e){message(e.message,true);}
 }
 function vacancySections(text){
  const result=[];let title='Описание',lines=[];

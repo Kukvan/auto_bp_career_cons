@@ -18,6 +18,7 @@ from .candidate import N8nProfileClient, ProfileResponseError, validate_profile
 from .market import ManualVacancyService, invalidate_comparison
 from .matching import MatchingService
 from .ranking import rank_vacancies
+from .jobs import BackgroundJobs
 from .hh import HHClient, HHCollectionService, HHError, HHFilters
 from .hh_rss import RSSClient, RSSFilters, RSSCollectionService
 from .trudvsem import TrudClient, TrudFilters, TrudCollectionService
@@ -103,6 +104,7 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                         'vacancies': [asdict(v) for v in state.vacancies],
                         'comparisons': [asdict(c) for c in state.comparisons],
                         'vacancy_ranking': rank_vacancies(state),
+                        'ranking_job': jobs.latest(state.case_id),
                         'market_summary': asdict(state.market_summary) if state.market_summary else None,
                         'comparison_source_revision': state.comparison_source_revision,
                         'hh_api_configured': hh.configured,
@@ -128,6 +130,18 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
+                if self.path in ('/api/ranking/start', '/api/ranking/stop'):
+                    if not isinstance(data.get('case_id'), str):
+                        raise ValueError('Некорректный кейс.')
+                    if self.path.endswith('/stop'):
+                        if not isinstance(data.get('job_id'), str):
+                            raise ValueError('Некорректное задание.')
+                        return self.reply(200, jobs.stop(data['case_id'], data['job_id']))
+                    if type(data.get('revision')) is not int or type(data.get('force', False)) is not bool:
+                        raise ValueError('Некорректная версия или режим.')
+                    return self.reply(202, jobs.start(data['case_id'], data['revision'],
+                        consent=data.get('consent_external_llm') is True and data.get('consent_resume_matching') is True,
+                        force=data.get('force', False)))
                 if self.path == '/api/case/delete':
                     if (not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int
                             or data.get('confirmed') is not True):
@@ -263,7 +277,9 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
             except Exception:
                 self.reply(500, {'error': 'Не удалось сохранить данные. Повторите после проверки сервера.'})
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    jobs = BackgroundJobs(repo, vacancy_ai_service, experience_service)
+    return server
 
 
 def serve(db_path: Path, port: int):

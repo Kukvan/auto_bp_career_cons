@@ -211,8 +211,9 @@ setImmediate(async()=>{
   context.fetch=async (url,options)=>{
     if(options?.method==='POST'){
       calls.push(url);saved.revision++;
-      if(url==='/api/vacancy/analyze')saved.vacancies[0].experience_comparison=null;
-      if(url==='/api/vacancy/compare-experience')saved.vacancies[0].experience_comparison={assessments:[]};
+      assert.equal(url,'/api/ranking/start');
+      const request=JSON.parse(options.body);assert.equal(request.consent_resume_matching,true);
+      saved.ranking_job={job_id:'job',status:'completed',completed:1,total:1};
       return {ok:true,json:async()=>({case_id:saved.case_id})};
     }
     return {ok:true,json:async()=>url.startsWith('/api/case?')?saved:[]};
@@ -220,14 +221,23 @@ setImmediate(async()=>{
   context.saved=saved;vm.runInContext("fill(saved);setView('ranking')",context);
   elements.get('ranking-consent').checked=true;
   await vm.runInContext('runRanking()',context);
-  assert.deepEqual(calls,[]);
+  assert.deepEqual(calls,['/api/ranking/start']);
   assert(allText(grid()).includes('Результат AI-анализа · сохранён'));
   elements.get('ranking-force').checked=true;elements.get('ranking-consent').checked=true;
   await vm.runInContext('runRanking()',context);
-  assert.deepEqual(calls,['/api/vacancy/analyze','/api/vacancy/compare-experience']);
+  assert.deepEqual(calls,['/api/ranking/start','/api/ranking/start']);
   assert.equal(elements.get('panel-ranking').hidden,false);
   vm.runInContext('vacancyAnalysisStates.clear();fill(saved)',context);
   assert(allText(grid()).includes('Результат AI-анализа · сохранён'));
+  saved.ranking_job={job_id:'job',status:'running',completed:1,total:3,current_vacancy:saved.vacancies[0].vacancy_id,step:'compare'};
+  vm.runInContext('fill(saved)',context);
+  assert.equal(vm.runInContext('rankingRunning',context),true);
+  assert(elements.get('ranking-progress').textContent.includes('1 / 3'));
+  assert.equal(elements.get('rank-stop').hidden,false);
+  saved.ranking_job.status='failed';saved.ranking_job.error='Проверьте n8n';
+  vm.runInContext('fill(saved)',context);
+  assert.equal(vm.runInContext('rankingRunning',context),false);
+  assert(elements.get('ranking-progress').textContent.includes('Проверьте n8n'));
   vm.runInContext('fill(null)',context);
   assert.equal(elements.get('profile').hidden,true);
   console.log('UI behavior checks passed');

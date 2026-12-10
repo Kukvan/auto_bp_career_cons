@@ -24,7 +24,7 @@ function fill(state){if(current?.case_id!==state?.case_id)setView('resume');if(c
  const names={'resume_text':'Текст резюме','goal.role':'Основная роль','goal.seniority':'Желаемый уровень','goal.location':'География'};
  $('missing').replaceChildren();for(const f of state?.missing_fields||[]){const li=document.createElement('li');li.textContent='Укажите: '+(names[f]||f);$('missing').append(li);}
  $('resume-text').textContent=state?.resume_text||'';
- renderProfile(state);renderMarket(state);
+ renderProfile(state);renderMarket(state);syncRankingJob(state);
  const data=state?{competencies:state.competencies,matches:state.matches,gaps:state.gaps,issues:state.issues}:{};
  const has=Object.values(data).some(a=>a?.length);$('results-description').textContent=has?'Данные и источники сохранены. Вакансии добавляются в отдельном блоке ниже.':'Сохранённых компетенций и рыночных результатов пока нет.';$('results').textContent=has?JSON.stringify(data,null,2):'';
  $('history').replaceChildren();for(const e of state?.events||[]){const li=document.createElement('li');li.textContent='Версия '+e.revision+' · '+new Date(e.occurred_at).toLocaleString('ru-RU');$('history').append(li);}controls();}
