@@ -17,7 +17,7 @@ const context = vm.createContext({document:{getElementById:id=>elements.get(id),
   fetch:async url=>({ok:true,json:async()=>url==='/api/session'?{token:'test'}:[]})});
 vm.runInContext(fs.readFileSync(path.join(root,'vacancy-ui.js'),'utf8'),context);
 vm.runInContext(fs.readFileSync(path.join(root,'app.js'),'utf8'),context);
-setImmediate(()=>{
+setImmediate(async()=>{
   const state={case_id:'synthetic',revision:2,goal:{role:'NLP'},ready_for_analysis:true,
     status:'draft',missing_fields:[],competencies:[],matches:[],gaps:[],issues:[],events:[],
     resume_analysis:{summary:'<img src=x onerror=alert(1)>',normalization_version:'candidate-taxonomy-1',
@@ -154,8 +154,101 @@ setImmediate(()=>{
   assert(compiled.includes('Рабочие часы: 8'));
   assert(compiled.includes('График: 5/2'));
   assert(compiled.includes('RAG latency 1–2 секунды'));
+  state.vacancy_analysis_configured=true;
+  vm.runInContext('fill(testState)',context);
+  vm.runInContext('vacancyAnalysisButtons[0].checkbox.checked=true;vacancyAnalysisButtons[0].checkbox.onchange()',context);
+  assert.equal(vm.runInContext('vacancyAnalysisButtons[0].button.disabled',context),false);
+  vm.runInContext("vacancyAnalysisStates.set(vacancyAnalysisButtons[0].key,{status:'running',started:Date.now()});busy=true;controls()",context);
+  assert.equal(vm.runInContext('vacancyAnalysisButtons[0].button.textContent',context),'Анализируется…');
+  assert(vm.runInContext('vacancyAnalysisButtons[0].button.className',context).includes('ai-running'));
+  vm.runInContext("vacancyAnalysisStates.set(vacancyAnalysisButtons[0].key,{status:'error',message:'HTTP 500'});busy=false;controls()",context);
+  assert.equal(vm.runInContext('vacancyAnalysisButtons[0].status.textContent',context),'HTTP 500');
+  assert.equal(vm.runInContext('vacancyAnalysisButtons[0].button.textContent',context),'Повторить анализ');
   elements.get('close-manual').onclick();
   assert.equal(elements.get('manual-dialog').hidden,true);
+  context.qualityRoot=new Element();
+  context.qualityVacancy={vacancy_id:'quality-example',understanding:{claims:[{kind:'requirement',text:'Python 3.10+',quote:'Python 3.10+'}]},
+    experience_comparison:{quality_version:'comparison-quality-1',content_reviewed:false,assessments:[{
+      claim_index:0,status:'full',explanation:'Есть Python, версия не указана.',resume_quotes:['Python'],
+      quality_flags:['Версия Python 3.10+ не подтверждена.'],review_reasons:[]}]}};
+  vm.runInContext('renderExperienceComparison(qualityRoot,qualityVacancy)',context);
+  assert(allText(context.qualityRoot).includes('Требует проверки · 1'));
+  assert(!allText(context.qualityRoot).includes('Подтверждается · 1'));
+  assert(allText(context.qualityRoot).includes('Версия Python 3.10+ не подтверждена.'));
+  state.assessment_feedback=[{vacancy_id:'quality-example',claim_index:0,issue_id:'candidate-objection',reason:'Проверьте мой опыт.'}];
+  context.qualityVacancy.experience_comparison.assessments[0].quality_flags=[];
+  context.qualityRoot=new Element();
+  vm.runInContext('renderExperienceComparison(qualityRoot,qualityVacancy)',context);
+  assert(allText(context.qualityRoot).includes('Требует проверки · 1'));
+  assert(allText(context.qualityRoot).includes('Ваше замечание: Проверьте мой опыт.'));
+  assert(allText(context.qualityRoot).includes('Отозвать замечание'));
+  state.vacancy_ranking=[{vacancy_id:state.vacancies[0].vacancy_id,score:40,total:2,full:1,partial:0,unknown:1,review:0,must_full:0,must_total:1,conflicts:['income'],unknown_conditions:['work_format'],evidence:[]}];
+  vm.runInContext('renderRanking(testState)',context);
+  assert(allText(elements.get('ranking-results')).includes('40'));
+  assert(allText(elements.get('ranking-results')).includes('Конфликты условий: доход'));
+  assert(allText(elements.get('ranking-results')).includes('Уточнить условия: формат работы'));
+  const rankingBase=state.vacancy_ranking[0];
+  state.vacancy_ranking=[rankingBase,
+    {...rankingBase,vacancy_id:state.vacancies[1].vacancy_id,score:null},
+    {...rankingBase,vacancy_id:state.vacancies[2].vacancy_id,score:0},
+    {...rankingBase,vacancy_id:state.vacancies[3].vacancy_id,score:90},
+    {...rankingBase,vacancy_id:state.vacancies[4].vacancy_id,score:75,status:'stale'}];
+  vm.runInContext('renderRanking(testState)',context);
+  assert.equal(vm.runInContext('rankedRows(testState).length',context),3);
+  assert(vm.runInContext('rankedRows(testState).some(r=>r.score===0)',context));
+  vm.runInContext("rankingSort='score';rankingDirection=-1",context);
+  assert.deepEqual(Array.from(vm.runInContext('rankedRows(testState).map(r=>r.score)',context)),[90,40,0]);
+  vm.runInContext("rankingDirection=1;rankingFilter='all'",context);
+  assert.deepEqual(Array.from(vm.runInContext('rankedRows(testState).slice(0,3).map(r=>r.score)',context)),[0,40,90]);
+  vm.runInContext("rankingFilter='unrated'",context);
+  assert.equal(vm.runInContext('rankedRows(testState).length',context),2);
+  vm.runInContext("rankingFilter='rated';rankingSort='recommended'",context);
+  context.targetId=state.vacancies[999].vacancy_id;
+  vm.runInContext("setView('ranking');openVacancyCard(targetId)",context);
+  assert.equal(elements.get('panel-ranking').hidden,true);
+  assert.equal(elements.get('panel-vacancies').hidden,false);
+  assert.equal(vm.runInContext('vacancyPage',context),100);
+  assert(allText(grid()).includes('Role 999'));
+  // Simulate persisted server state: a normal run reuses saved results, force updates both.
+  const saved=JSON.parse(JSON.stringify(state));saved.vacancies=[saved.vacancies[0]];
+  saved.goal.approved_at='2026-12-10';saved.experience_matching_configured=true;
+  saved.vacancies[0].understanding={claims:[{kind:'task',text:'Task',quote:'Task',importance:'unclear'}],questions:[]};
+  saved.vacancies[0].experience_comparison={assessments:[]};
+  saved.vacancy_ranking=[];const calls=[];
+  context.fetch=async (url,options)=>{
+    if(options?.method==='POST'){
+      calls.push(url);saved.revision++;
+      assert.equal(url,'/api/ranking/start');
+      const request=JSON.parse(options.body);assert.equal(request.consent_resume_matching,true);
+      saved.ranking_job={job_id:'job',status:'completed',completed:1,total:1};
+      return {ok:true,json:async()=>({case_id:saved.case_id})};
+    }
+    return {ok:true,json:async()=>url.startsWith('/api/case?')?saved:[]};
+  };
+  context.saved=saved;vm.runInContext("fill(saved);setView('ranking')",context);
+  elements.get('ranking-consent').checked=true;
+  await vm.runInContext('runRanking()',context);
+  assert.deepEqual(calls,['/api/ranking/start']);
+  assert(allText(grid()).includes('Результат AI-анализа · сохранён'));
+  elements.get('ranking-force').checked=true;elements.get('ranking-consent').checked=true;
+  await vm.runInContext('runRanking()',context);
+  assert.deepEqual(calls,['/api/ranking/start','/api/ranking/start']);
+  assert.equal(elements.get('panel-ranking').hidden,false);
+  vm.runInContext('vacancyAnalysisStates.clear();fill(saved)',context);
+  assert(allText(grid()).includes('Результат AI-анализа · сохранён'));
+  saved.ranking_job={job_id:'job',status:'running',completed:1,total:3,current_vacancy:saved.vacancies[0].vacancy_id,step:'compare'};
+  vm.runInContext('fill(saved)',context);
+  assert.equal(vm.runInContext('rankingRunning',context),true);
+  assert(elements.get('ranking-progress').textContent.includes('1 / 3'));
+  assert.equal(elements.get('rank-stop').hidden,false);
+  saved.ranking_job.status='failed';saved.ranking_job.error='Проверьте n8n';
+  vm.runInContext('fill(saved)',context);
+  assert.equal(vm.runInContext('rankingRunning',context),false);
+  assert(elements.get('ranking-progress').textContent.includes('Проверьте n8n'));
+  assert.equal(elements.get('rank-retry').hidden,false);
+  saved.ranking_job.attempt=3;
+  vm.runInContext('fill(saved)',context);
+  assert.equal(elements.get('rank-retry').disabled,true);
   vm.runInContext('fill(null)',context);
   assert.equal(elements.get('profile').hidden,true);
   console.log('UI behavior checks passed');

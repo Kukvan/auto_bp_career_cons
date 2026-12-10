@@ -35,6 +35,7 @@ class Consent:
     delivery: bool = False
     recorded_at: str | None = None
     vacancy_search: bool = False
+    semantic_matching: bool = False
 
 
 @dataclass
@@ -99,6 +100,48 @@ class VacancyConditions:
 
 
 @dataclass
+class VacancyClaim:
+    kind: Literal['task', 'requirement', 'condition']
+    text: str
+    quote: str
+    importance: Literal['must', 'nice', 'unclear'] = 'unclear'
+
+
+@dataclass
+class VacancyUnderstanding:
+    source_sha256: str
+    claims: list[VacancyClaim] = field(default_factory=list)
+    questions: list[str] = field(default_factory=list)
+    generated_at: str | None = None
+    prompt_version: str = 'vacancy-understanding-1'
+    status: Literal['draft'] = 'draft'
+
+
+@dataclass
+class ExperienceAssessment:
+    claim_index: int
+    status: Literal['full', 'partial', 'unknown']
+    explanation: str
+    resume_quotes: list[str] = field(default_factory=list)
+    quality_flags: list[str] = field(default_factory=list)
+    review_reasons: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ExperienceComparison:
+    source_sha256: str
+    resume_sha256: str
+    claims_sha256: str
+    assessments: list[ExperienceAssessment] = field(default_factory=list)
+    generated_at: str | None = None
+    status: Literal['draft'] = 'draft'
+    prompt_version: str = 'experience-comparison-1'
+    quality_version: str | None = None
+    quality_checked_at: str | None = None
+    content_reviewed: bool = False
+
+
+@dataclass
 class Vacancy:
     vacancy_id: str
     title: str = ''
@@ -114,6 +157,8 @@ class Vacancy:
     conditions: VacancyConditions = field(default_factory=VacancyConditions)
     provider_vacancy_id: str | None = None
     source_payload_json: str | None = None
+    understanding: VacancyUnderstanding | None = None
+    experience_comparison: ExperienceComparison | None = None
 
 
 @dataclass
@@ -428,6 +473,16 @@ def decode_case(data: dict) -> CaseState:
         if skill.assessment_status in ('observed', 'expert_verified') and not skill.evidence:
             raise ValueError('Confirmed assessment needs evidence')
     for vacancy in state.vacancies:
+        if vacancy.experience_comparison:
+            from .experience_matching import validate_saved_comparison
+            validate_saved_comparison(vacancy, state.intake.resume_text if state.intake else '')
+        if vacancy.understanding:
+            from hashlib import sha256
+            analysis = vacancy.understanding
+            if analysis.source_sha256 != sha256(vacancy.source_text.encode('utf-8')).hexdigest():
+                raise ValueError('Vacancy analysis has stale source')
+            if any(not c.quote.strip() or c.quote not in vacancy.source_text for c in analysis.claims):
+                raise ValueError('Vacancy analysis needs exact source quotes')
         for definition in fields(VacancyConditions):
             fact = getattr(vacancy.conditions, definition.name)
             if not isinstance(fact, VacancyFact):

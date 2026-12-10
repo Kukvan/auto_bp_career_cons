@@ -69,6 +69,25 @@ class WebTests(unittest.TestCase):
         self.assertIsNone(revised['goal']['approved_at'])
         self.assertEqual(len(self.request('GET', '/api/cases')[1]), 1)
 
+    def test_delete_requires_confirmation_and_revision_and_removes_history(self):
+        import sqlite3
+        from contextlib import closing
+        _, created = self.request('POST', '/api/create', self.payload())
+        _, other = self.request('POST', '/api/create', self.payload())
+        body = {'case_id': created['case_id'], 'revision': created['revision']}
+        self.assertEqual(self.request('POST', '/api/case/delete', body)[0], 400)
+        body['confirmed'] = True
+        body['revision'] = 999
+        self.assertEqual(self.request('POST', '/api/case/delete', body)[0], 409)
+        body['revision'] = created['revision']
+        self.assertEqual(self.request('POST', '/api/case/delete', body)[0], 200)
+        self.assertEqual(self.request('GET', '/api/case?id=' + created['case_id'])[0], 404)
+        self.assertEqual([s['case_id'] for s in self.request('GET', '/api/cases')[1]], [other['case_id']])
+        with closing(sqlite3.connect(self.db)) as db:
+            for table in ('cases', 'revisions', 'operations'):
+                self.assertEqual(db.execute(f'SELECT COUNT(*) FROM {table} WHERE case_id=?',
+                                            (created['case_id'],)).fetchone()[0], 0)
+
     def test_consent_upload_and_validation(self):
         body = self.payload()
         body['consent'] = False
@@ -80,6 +99,12 @@ class WebTests(unittest.TestCase):
         body['goal']['seniority'] = 123
         self.assertEqual(self.request('POST', '/api/create', body)[0], 400)
         self.assertEqual(self.request('GET', '/api/cases')[1], [])
+
+    def test_background_job_requires_explicit_consents(self):
+        _, created = self.request('POST', '/api/create', self.payload())
+        body = dict(case_id=created['case_id'], revision=created['revision'])
+        self.assertEqual(self.request('POST', '/api/ranking/start', body)[0], 400)
+        self.assertEqual(self.request('GET', '/api/case?id='+created['case_id'])[1]['ranking_job'], None)
 
     def test_host_origin_and_token_guards(self):
         self.assertEqual(self.request('GET', '/api/session', headers={'Host': 'evil.example'})[0], 403)

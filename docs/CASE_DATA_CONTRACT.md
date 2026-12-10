@@ -4,6 +4,45 @@
 
 ## Минимальные сущности
 
+Замечание кандидата к оценке — ReviewIssue(type=candidate_assessment_feedback).
+Provenance содержит candidate_input, а related_ids — вакансию, claim_index и
+отпечаток версии источников, даты и исходной оценки. Открытое замечание исключает
+пункт из подтверждённого покрытия, не меняет ответ модели и не устанавливает missing.
+Отзыв кандидатом фиксирует ReviewDecision с outcome=needs_evidence; это не approval
+компетенции. Замечания к старым оценкам сохраняются, но не применяются к новой
+оценке автоматически. Внешнему LLM замечания автоматически не передаются.
+
+Фоновое задание подбора хранится в SQLite jobs: job_id, case_id, status и payload
+с ожидаемой ревизией, ограниченным списком vacancy_ids, текущим шагом,
+числом завершённых карточек, журналом saved/reused/not_applicable, временем и согласием.
+Тексты резюме и вакансий в jobs не копируются; результаты остаются в CaseState.
+Статусы: running/stopping/completed/stopped/failed/interrupted. Один активный job
+на локальный сервер. Перезапуск не воспроизводит внешний запрос автоматически.
+Удаление кейса атомарно удаляет его задания; поздний ответ не создаёт кейс заново.
+
+ExperienceAssessment дополнен quality_flags (правила) и review_reasons
+(независимый AI-просмотр). Оригинальный status не меняется. Строка с любым
+замечанием показывается в «Требует проверки», вне группы подтверждённых.
+ExperienceComparison хранит quality_version, quality_checked_at, content_reviewed.
+Review от модели содержит все индексы ровно один раз; supported требует пустых
+reasons, needs_review — непустых. Входные оценки не могут задавать внутренние
+quality-поля. При отсутствии валидного review content_reviewed=false.
+
+Vacancy.experience_comparison: ExperienceComparison с source_sha256,
+resume_sha256, claims_sha256, assessments и статусом draft. ExperienceAssessment
+содержит индекс исходного claim, full/partial/unknown, объяснение и точные
+resume_quotes. Full/partial требуют цитат; отсутствие сведений не означает missing.
+Каждая задача/требование разбора покрывается один раз. Consent.semantic_matching
+фиксирует отдельное согласие на отправку резюме и вакансии. Hash источников,
+списка claims и ревизия защищают от сохранения устаревшего ответа.
+
+Vacancy.understanding: VacancyUnderstanding(source_sha256, claims, questions,
+generated_at, prompt_version, status=draft). VacancyClaim содержит kind,
+text, quote, importance. Цитата — точная подстрока source_text, hash совпадает
+с UTF-8 исходником. Это черновик интерпретации, без автоматического изменения
+Requirement/Match/Gap. Правка источника сбрасывает понимание; несовпадение ревизии
+после внешнего вызова отклоняет сохранение. У старых снимков understanding=None.
+
 Работа России: import_method=trudvsem_api, provider_vacancy_id с префиксом trud-.
 source_text содержит доступные условия, обязанности и текст requirements; поля
 skills не становятся обязательными требованиями. source_payload_json сохраняет

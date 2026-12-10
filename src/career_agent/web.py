@@ -11,10 +11,15 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from uuid import uuid4
 
+from .vacancy_understanding import VacancyUnderstandingClient, VacancyUnderstandingService, UnderstandingError
+from .experience_matching import ExperienceMatchingClient, ExperienceMatchingService
 from .intake import IntakeService, intake_summary, read_resume
 from .candidate import N8nProfileClient, ProfileResponseError, validate_profile
 from .market import ManualVacancyService, invalidate_comparison
 from .matching import MatchingService
+from .ranking import rank_vacancies
+from .jobs import BackgroundJobs
+from .feedback import FeedbackService, feedback_rows
 from .hh import HHClient, HHCollectionService, HHError, HHFilters
 from .hh_rss import RSSClient, RSSFilters, RSSCollectionService
 from .trudvsem import TrudClient, TrudFilters, TrudCollectionService
@@ -26,7 +31,7 @@ STATIC = Path(__file__).parent / 'static'
 DEFAULT_ANALYSIS_WEBHOOK = ''
 
 
-def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_client=None, rss_client=None, trud_client=None):
+def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_client=None, rss_client=None, trud_client=None, vacancy_client=None, experience_client=None):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     repo = CaseRepository(db_path)
     service = IntakeService(repo)
@@ -38,6 +43,11 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
     trud_service = TrudCollectionService(repo, trud_client if trud_client is not None else TrudClient())
     analysis_webhook = os.environ.get('CAREER_N8N_WEBHOOK_URL', DEFAULT_ANALYSIS_WEBHOOK)
     client = profile_client if profile_client is not None else N8nProfileClient(analysis_webhook)
+    vacancy_ai = vacancy_client if vacancy_client is not None else VacancyUnderstandingClient()
+    vacancy_ai_service = VacancyUnderstandingService(repo, vacancy_ai)
+    experience_ai = experience_client if experience_client is not None else ExperienceMatchingClient()
+    experience_service = ExperienceMatchingService(repo, experience_ai)
+    feedback_service = FeedbackService(repo)
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -95,9 +105,14 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                         'gaps': [asdict(g) for g in state.gaps],
                         'vacancies': [asdict(v) for v in state.vacancies],
                         'comparisons': [asdict(c) for c in state.comparisons],
+                        'vacancy_ranking': rank_vacancies(state),
+                        'ranking_job': jobs.latest(state.case_id),
+                        'assessment_feedback': feedback_rows(state),
                         'market_summary': asdict(state.market_summary) if state.market_summary else None,
                         'comparison_source_revision': state.comparison_source_revision,
                         'hh_api_configured': hh.configured,
+                        'vacancy_analysis_configured': vacancy_ai.configured,
+                        'experience_matching_configured': experience_ai.configured,
                         'vacancy_search_report': asdict(state.vacancy_search_report) if state.vacancy_search_report else None,
                         'resume_analysis': asdict(state.resume_analysis) if state.resume_analysis else None,
                         'limitations': state.limitations,
@@ -118,9 +133,50 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
+                if self.path in ('/api/feedback/submit', '/api/feedback/withdraw'):
+                    if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int:
+                        raise ValueError('Укажите кейс и версию.')
+                    if self.path.endswith('/submit'):
+                        saved = feedback_service.submit(data['case_id'], data['revision'], data.get('vacancy_id'), data.get('claim_index'), data.get('comment'))
+                    else:
+                        saved = feedback_service.withdraw(data['case_id'], data['revision'], data.get('issue_id'))
+                    return self.reply(200, intake_summary(saved))
+                if self.path in ('/api/ranking/start', '/api/ranking/stop'):
+                    if not isinstance(data.get('case_id'), str):
+                        raise ValueError('Некорректный кейс.')
+                    if self.path.endswith('/stop'):
+                        if not isinstance(data.get('job_id'), str):
+                            raise ValueError('Некорректное задание.')
+                        return self.reply(200, jobs.stop(data['case_id'], data['job_id']))
+                    if type(data.get('revision')) is not int or type(data.get('force', False)) is not bool:
+                        raise ValueError('Некорректная версия или режим.')
+                    if data.get('retry_job_id') is not None and not isinstance(data['retry_job_id'], str):
+                        raise ValueError('Некорректное задание для повтора.')
+                    return self.reply(202, jobs.start(data['case_id'], data['revision'],
+                        consent=data.get('consent_external_llm') is True and data.get('consent_resume_matching') is True,
+                        force=data.get('force', False), retry_job_id=data.get('retry_job_id')))
+                if self.path == '/api/case/delete':
+                    if (not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int
+                            or data.get('confirmed') is not True):
+                        raise ValueError('Удаление требует подтверждения и версии запроса.')
+                    repo.delete(data['case_id'], data['revision'])
+                    return self.reply(200, {'deleted': True})
                 if self.path not in ('/api/create', '/api/revise', '/api/approve', '/api/analyze',
-                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search'):
+                                     '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search', '/api/vacancy/analyze', '/api/vacancy/compare-experience', '/api/vacancy/review-experience'):
                     return self.reply(404, {'error': 'Операция не найдена.'})
+                if self.path in ('/api/vacancy/analyze', '/api/vacancy/compare-experience', '/api/vacancy/review-experience'):
+                    if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int or not isinstance(data.get('vacancy_id'), str):
+                        raise ValueError('Invalid case, revision or vacancy')
+                    try:
+                        if self.path == '/api/vacancy/review-experience':
+                            saved = experience_service.review(data['case_id'], data['revision'], data['vacancy_id'])
+                            return self.reply(200, intake_summary(saved))
+                        operation = experience_service.compare if self.path == '/api/vacancy/compare-experience' else vacancy_ai_service.analyze
+                        saved = operation(data['case_id'], data['revision'], data['vacancy_id'],
+                            consent=data.get('consent_external_llm') is True and (self.path == '/api/vacancy/analyze' or data.get('consent_resume_matching') is True))
+                    except UnderstandingError as exc:
+                        return self.reply(502, {'error': str(exc)})
+                    return self.reply(200, intake_summary(saved))
                 if self.path in ('/api/hh/search', '/api/hh/rss', '/api/trudvsem/search'):
                     if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int:
                         raise ValueError('Некорректный кейс или версия.')
@@ -234,7 +290,11 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
             except Exception:
                 self.reply(500, {'error': 'Не удалось сохранить данные. Повторите после проверки сервера.'})
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    jobs = BackgroundJobs(repo, vacancy_ai_service, experience_service)
+    server.background_jobs = jobs
+    server.background_jobs = jobs
+    return server
 
 
 def serve(db_path: Path, port: int):
