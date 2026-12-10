@@ -110,6 +110,18 @@ class CaseRepository:
                        (saved.case_id, event_id, request, saved.revision))
         return saved
 
+    def delete(self, case_id: str, expected_revision: int):
+        """Delete the case and all local snapshots atomically, guarding stale requests."""
+        with self._connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT revision FROM cases WHERE case_id=?', (case_id,)).fetchone()
+            if row is None:
+                raise KeyError(case_id)
+            if row[0] != expected_revision:
+                raise RevisionConflict('Case changed since read')
+            for table in ('operations', 'revisions', 'cases'):
+                db.execute(f'DELETE FROM {table} WHERE case_id=?', (case_id,))
+
     def append_event(self, case_id: str, expected_revision: int, event_id: str,
                      kind: str = 'case_saved') -> CaseState:
         # Read the expected snapshot so a retry remains identical after later writes.

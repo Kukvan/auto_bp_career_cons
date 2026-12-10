@@ -153,6 +153,117 @@ function fillManualConditions(vacancy){
  $('vacancy-text').value=body;
 }
 function resetManualConditions(){for(const field of Object.keys(manualConditionFields))$('vacancy-'+field).value='';}
+let rankingRunning=false, rankingStop=false, rankingPage=1, rankingCase=null, focusedVacancyId=null;
+let rankingFilter='rated', rankingSort='recommended', rankingDirection=-1;
+function rankedRows(state){
+ const vacancies=new Map((state.vacancies||[]).map(v=>[v.vacancy_id,v]));
+ const rated=r=>typeof r.score==='number'&&Number.isFinite(r.score)&&r.status!=='stale';
+ const rows=(state.vacancy_ranking||[]).filter(r=>rankingFilter==='all'||(rankingFilter==='rated'?rated(r):!rated(r)));
+ if(rankingSort==='recommended')return rows;
+ const ratio=(n,d)=>d?n/d:null;
+ const value=r=>{const v=vacancies.get(r.vacancy_id)||{};return {
+  title:v.title||'',employer:v.employer_name||'',status:rankingStatus(r,v),
+  score:rated(r)?r.score:null,coverage:ratio(r.full,r.total),must:ratio(r.must_full,r.must_total),
+  unknown:r.total?r.unknown:null,review:r.total?r.review:null,
+  conditions:r.conflicts.length
+ }[rankingSort];};
+ return rows.sort((a,b)=>{const x=value(a),y=value(b);
+  if(x==null||y==null)return x==null?(y==null?a.vacancy_id.localeCompare(b.vacancy_id):1):-1;
+  const delta=typeof x==='number'?x-y:String(x).localeCompare(String(y),'ru',{numeric:true});
+  return delta*rankingDirection||a.vacancy_id.localeCompare(b.vacancy_id);
+ });
+}
+function rankingStatus(r,v){return v.import_method==='hh_rss'?'Нужно полное описание':r.status==='stale'?'Нужно обновление':!v.understanding?'Нет AI-разбора':!v.experience_comparison?'Нужно сопоставление':'Готово';}
+function updateRankingControls(){
+ const ready=!!current?.goal.approved_at&&!!current?.resume_analysis&&!!current?.vacancy_analysis_configured&&!!current?.experience_matching_configured;
+ $('rank-start').disabled=busy||dirty||!ready||!$('ranking-consent').checked;
+ $('rank-stop').hidden=!rankingRunning;
+ $('ranking-consent').disabled=busy;
+ $('ranking-force').disabled=busy;
+ $('ranking-consent').onchange=controls;
+ $('rank-start').onclick=runRanking;
+ $('rank-stop').onclick=()=>{rankingStop=true;$('ranking-progress').textContent='Остановка после текущего запроса…';};
+}
+function conditionLabel(field){return {income:'доход',location:'город',work_format:'формат работы',employment_type:'занятость',contract_type:'оформление',schedule:'график',working_hours:'часы'}[field]||field;}
+function renderRanking(state){
+ const root=$('ranking-results');root.replaceChildren();
+ if(rankingCase!==state?.case_id){rankingCase=state?.case_id;rankingPage=1;rankingFilter='rated';rankingSort='recommended';rankingDirection=-1;focusedVacancyId=null;$('ranking-consent').checked=false;$('ranking-force').checked=false;$('ranking-progress').textContent='';}
+ const all=state?.vacancy_ranking||[];
+ if(!all.length){addText(root,'p','Добавьте вакансии для подбора.');return;}
+ const ratedCount=all.filter(r=>typeof r.score==='number'&&Number.isFinite(r.score)&&r.status!=='stale').length;
+ const label=addText(root,'label','Показывать');const filter=addText(label,'select','');filter.id='ranking-filter';
+ for(const [value,text] of [['rated','Только оценённые'],['unrated','Без актуальной оценки'],['all','Все вакансии']]){const option=addText(filter,'option',text);option.value=value;}
+ filter.value=rankingFilter;filter.onchange=()=>{rankingFilter=filter.value;rankingPage=1;renderRanking(current);};
+ addText(root,'p','Оценено: '+ratedCount+' / '+all.length+'. Без актуальной оценки: '+(all.length-ratedCount)+'.');
+ addText(root,'p','Формула v1: обязательное требование — вес 3; задача и неясная обязательность — 2; пожелание — 1. Полное подтверждение — 1, частичное — 0,5, неизвестное или спорное — 0. По умолчанию конфликты условий вынесены в конец; сортировка по столбцу меняет этот порядок. Роль и грейд отдельно автоматически не оцениваются.');
+ const rows=rankedRows(state);
+ if(!rows.length){addText(root,'p',rankingFilter==='rated'?'Оценённых вакансий пока нет. Запустите подбор или откройте фильтр «Без актуальной оценки».':'В выбранной группе вакансий нет.');return;}
+ const pages=Math.max(1,Math.ceil(rows.length/10));rankingPage=Math.min(rankingPage,pages);
+ const nav=addText(root,'div','');
+ const prev=listButton(nav,'← Назад',()=>{rankingPage--;renderRanking(current);});prev.disabled=rankingPage<=1;
+ addText(nav,'span',' '+rankingPage+' / '+pages+' ');
+ const next=listButton(nav,'Далее →',()=>{rankingPage++;renderRanking(current);});next.disabled=rankingPage>=pages;
+ const scroll=addText(root,'div','');scroll.className='table-scroll';
+ const table=addText(scroll,'table','');table.className='ranking-table';addText(table,'caption','Подбор вакансий · предварительный индекс покрытия, не вероятность найма');
+ const head=addText(table,'thead',''),header=addText(head,'tr','');
+ for(const [key,label] of [['recommended','Порядок подбора'],['title','Вакансия'],['employer','Компания'],['status','Состояние анализа'],['score','Индекс / 100'],['coverage','Подтверждено / всего'],['must','Обязательные'],['unknown','Неизвестно'],['review','Спорно'],['conditions','Конфликты условий']]){
+  const th=addText(header,'th','');th.setAttribute?.('scope','col');
+  const active=rankingSort===key;th.setAttribute?.('aria-sort',active?(rankingDirection===1?'ascending':'descending'):'none');
+  listButton(th,label+(active?(rankingDirection===1?' ↑':' ↓'):''),()=>{
+   rankingDirection=rankingSort===key?-rankingDirection:['title','employer','status','conditions','unknown','review'].includes(key)?1:-1;
+   rankingSort=key;rankingPage=1;renderRanking(current);
+  });
+ }
+ addText(header,'th','Действия');
+ const body=addText(table,'tbody','');
+ for(const [index,r] of rows.slice((rankingPage-1)*10,rankingPage*10).entries()){
+  const v=state.vacancies.find(v=>v.vacancy_id===r.vacancy_id),tr=addText(body,'tr','');
+  addText(tr,'td',String((rankingPage-1)*10+index+1));const title=addText(tr,'td','');addText(title,'strong',v.title||v.vacancy_id);addText(tr,'td',v.employer_name||'Работодатель не указан');
+  addText(tr,'td',rankingStatus(r,v));
+  addText(tr,'td',r.score===null?'—':String(r.score));
+  addText(tr,'td',r.total?r.full+' / '+r.total+' · частично '+r.partial:'—');
+  addText(tr,'td',r.total?r.must_full+' / '+r.must_total:'—');addText(tr,'td',r.total?String(r.unknown):'—');addText(tr,'td',r.total?String(r.review):'—');
+  const conditions=addText(tr,'td','');
+  if(r.conflicts.length)addText(conditions,'p','Конфликты условий: '+r.conflicts.map(conditionLabel).join(', ')).className='condition-conflict';
+  if(r.unknown_conditions.length)addText(conditions,'p','Уточнить условия: '+r.unknown_conditions.map(conditionLabel).join(', '));
+  if(!r.conflicts.length&&!r.unknown_conditions.length)addText(conditions,'p','Конфликтов не выявлено');
+  const actions=addText(tr,'td','');listButton(actions,'К карточке',()=>openVacancyCard(v.vacancy_id));
+  const details=addText(actions,'details','');addText(details,'summary','Основания оценки');
+  for(const e of r.evidence){addText(details,'p',e.text+' · '+e.status+' · вес '+e.weight);addText(details,'blockquote',e.vacancy_quote);for(const q of e.resume_quotes)addText(details,'blockquote',q);}
+ }
+}
+function openVacancyCard(id){
+ if(!current)return;
+ const all=[...current.vacancies].sort((a,b)=>(b.collected_at||'').localeCompare(a.collected_at||''));
+ const index=all.findIndex(v=>v.vacancy_id===id);if(index<0)return;
+ $('vacancy-filter').value='';$('vacancy-completeness').value='all';
+ vacancyPage=Math.floor(index/vacancyPageSize)+1;focusedVacancyId=id;
+ setView('vacancies');renderMarket(current);controls();
+ const card=$('vacancy-card-'+id);card?.scrollIntoView?.({behavior:'smooth',block:'start'});card?.focus?.({preventScroll:true});
+}
+async function runRanking(){
+ if(busy||dirty||!current||!$('ranking-consent').checked)return;
+ const force=$('ranking-force').checked;
+ const caseId=current.case_id,ids=current.vacancies.filter(v=>v.import_method!=='hh_rss').map(v=>v.vacancy_id);
+ if(!ids.length){message('Нет полных описаний для анализа.',true);return;}
+ rankingRunning=true;rankingStop=false;busy=true;controls();let completed=0;
+ try{
+  for(const id of ids){
+   if(rankingStop)break;
+   let vacancy=current.vacancies.find(v=>v.vacancy_id===id);
+   $('ranking-progress').textContent='Вакансия '+(completed+1)+' / '+ids.length+': '+vacancy.title;
+   if(force||!vacancy.understanding){await api('/api/vacancy/analyze',{case_id:caseId,revision:current.revision,vacancy_id:id,consent_external_llm:true});vacancyAnalysisStates.set(analysisKey(vacancy),{status:'done',message:'AI-разбор сохранён при пакетном подборе.'});fill(await api('/api/case?id='+encodeURIComponent(caseId)));}
+   if(rankingStop)break;
+   vacancy=current.vacancies.find(v=>v.vacancy_id===id);
+   if((force||!vacancy.experience_comparison||current.vacancy_ranking?.find(r=>r.vacancy_id===id)?.status==='stale')&&vacancy.understanding.claims.some(c=>c.kind==='task'||c.kind==='requirement')){
+    await api('/api/vacancy/compare-experience',{case_id:caseId,revision:current.revision,vacancy_id:id,consent_external_llm:true,consent_resume_matching:true});vacancyAnalysisStates.set(analysisKey(vacancy)+':compare',{status:'done',message:'Сопоставление сохранено при пакетном подборе.'});fill(await api('/api/case?id='+encodeURIComponent(caseId)));
+   }
+   completed++;
+  }
+  $('ranking-progress').textContent=(rankingStop?'Остановлено.':'Готово.')+' Обработано '+completed+' / '+ids.length+'. Результаты сохранены.';
+ }catch(e){try{fill(await api('/api/case?id='+encodeURIComponent(caseId)));}catch{}$('ranking-progress').textContent='Остановлено: '+e.message+' Повтор не выполнялся. Уже полученные результаты сохранены.';}
+ finally{rankingRunning=false;busy=false;$('ranking-force').checked=false;controls();await refreshList().catch(()=>{});}
+}
 function vacancySections(text){
  const result=[];let title='Описание',lines=[];
  const headers=/^(обязанности|задачи|требования|обязательные требования|требования к кандидату|требования к знаниям|требования к навыкам, умениям|используемые инструменты(?: \(оборудование\))?|данные по вакансии|будет плюсом|условия|мы предлагаем|responsibilities|requirements|nice to have|benefits)\s*:?\s*(.*)$/i;
@@ -198,6 +309,8 @@ function renderVacancyList(state){
 }
 function renderVacancyCard(parent,vacancy){
  const card=addText(parent,'article','');card.className='vacancy-card compact-card';
+ card.id='vacancy-card-'+vacancy.vacancy_id;card.tabIndex=-1;
+ if(focusedVacancyId===vacancy.vacancy_id)card.className+=' focused-vacancy';
  const header=addText(card,'div','');header.className='vacancy-heading';
  const identity=addText(header,'div','');addText(identity,'p',sourceName(vacancy)).className='source-badge';
  addText(identity,'h3',vacancy.title||'Без названия');addText(identity,'p',vacancy.employer_name||'Работодатель не указан').className='employer-name';
@@ -224,7 +337,7 @@ function renderVacancyCard(parent,vacancy){
  const analyze=listButton(ai,'AI-анализ вакансии',()=>analyzeVacancy(vacancy));analyze.className='primary';
  const status=addText(ai,'p','');status.setAttribute?.('role','status');status.setAttribute?.('aria-live','polite');
  vacancyAnalysisButtons.push({key,checkbox,button:analyze,status,hasResult:!!vacancy.understanding,available:!!current?.vacancy_analysis_configured&&vacancy.import_method!=='hh_rss'});
- if(vacancy.understanding){const result=addText(ai,'details','');addText(result,'summary','Результат AI-анализа');const content=addText(result,'div','');let populated=false;
+ if(vacancy.understanding){const result=addText(ai,'details','');addText(result,'summary','Результат AI-анализа · сохранён');const content=addText(result,'div','');let populated=false;
   const populate=()=>{if(result.open&&!populated){populated=true;renderUnderstanding(content,vacancy.understanding);}};result.ontoggle=populate;
   if(vacancyAnalysisStates.get(key)?.status==='done'){result.open=true;populate();}
  }

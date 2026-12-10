@@ -17,6 +17,7 @@ from .intake import IntakeService, intake_summary, read_resume
 from .candidate import N8nProfileClient, ProfileResponseError, validate_profile
 from .market import ManualVacancyService, invalidate_comparison
 from .matching import MatchingService
+from .ranking import rank_vacancies
 from .hh import HHClient, HHCollectionService, HHError, HHFilters
 from .hh_rss import RSSClient, RSSFilters, RSSCollectionService
 from .trudvsem import TrudClient, TrudFilters, TrudCollectionService
@@ -101,6 +102,7 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                         'gaps': [asdict(g) for g in state.gaps],
                         'vacancies': [asdict(v) for v in state.vacancies],
                         'comparisons': [asdict(c) for c in state.comparisons],
+                        'vacancy_ranking': rank_vacancies(state),
                         'market_summary': asdict(state.market_summary) if state.market_summary else None,
                         'comparison_source_revision': state.comparison_source_revision,
                         'hh_api_configured': hh.configured,
@@ -126,6 +128,12 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
+                if self.path == '/api/case/delete':
+                    if (not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int
+                            or data.get('confirmed') is not True):
+                        raise ValueError('Удаление требует подтверждения и версии запроса.')
+                    repo.delete(data['case_id'], data['revision'])
+                    return self.reply(200, {'deleted': True})
                 if self.path not in ('/api/create', '/api/revise', '/api/approve', '/api/analyze',
                                      '/api/vacancy/add', '/api/vacancy/remove', '/api/vacancy/update', '/api/compare', '/api/hh/search', '/api/hh/rss', '/api/trudvsem/search', '/api/vacancy/analyze', '/api/vacancy/compare-experience', '/api/vacancy/review-experience'):
                     return self.reply(404, {'error': 'Операция не найдена.'})

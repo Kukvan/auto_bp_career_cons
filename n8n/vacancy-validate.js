@@ -1,7 +1,18 @@
 const source=$('Prepare vacancy prompt').first().json;
 const item=$input.first().json;let raw=item.text??item.response??item.output;
 if(raw&&typeof raw==='object'&&typeof raw.text==='string')raw=raw.text;
-let parsed;try{parsed=typeof raw==='string'?JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g,'')):raw;}catch{throw new Error('Model returned invalid JSON');}
+// Only remove a complete Markdown wrapper; never repair or accept truncated JSON.
+let parsed;
+if(typeof raw==='string'){
+ let text=raw.trim();
+ const fenced=text.match(/^```(?:json)?\s*\n?([\s\S]*?)\s*```$/i);
+ if(fenced)text=fenced[1].trim();
+ try{parsed=JSON.parse(text);}catch{
+  const reason=item.finish_reason??item.response_metadata?.finish_reason;
+  const hint=reason==='length'?' Output token limit reached.':(!text.endsWith('}')?' Output may be truncated or contain extra text.':' Check JSON syntax and escaped quotation marks in model output.');
+  throw new Error('Model returned invalid JSON (mode='+(source.mode??'extract')+', characters='+text.length+').'+hint+' No partial result accepted.');
+ }
+}else parsed=raw;
 if(source.mode==='compare'){
  const rows=parsed?.assessments;
  if(!Array.isArray(rows)||rows.length!==source.claims.length)throw new Error('Comparison must cover every claim');
