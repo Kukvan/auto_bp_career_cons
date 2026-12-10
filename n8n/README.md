@@ -19,3 +19,10 @@ not expose it through a tunnel or reverse proxy.
 
 n8n stores data in Docker volume `n8n_data`. Protect local account and back up
 the volume. Removing it deletes workflow data and credentials.
+# Разбор содержания вакансий
+
+Новый отдельный workflow: [vacancy-understanding.json](workflows/vacancy-understanding.json).
+Выделяет задачи, требования и условия, проверяет точные цитаты. Для подключения
+выберите OpenAI credentials, опубликуйте workflow и укажите Production URL в
+локальном CAREER_N8N_VACANCY_WEBHOOK_URL. Резюме в этот вызов не отправляется.
+Подробная инструкция: [VACANCY_UNDERSTANDING.md](../docs/VACANCY_UNDERSTANDING.md).

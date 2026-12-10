@@ -41,6 +41,8 @@ def match_one(candidate_skills: dict[str, dict[str, Any]], requirement: dict[str
         raise ValueError(f"Conflicting evidence for {skill_id}: absence + level")
     if explicit_absence:
         status, reason = "missing", "explicitly_confirmed_absence"
+    elif requirement.get('match_basis') == 'mention':
+        status, reason = ('full', 'literal_technology_mention') if proof else ('unknown', 'insufficient_confirmed_evidence')
     elif profile is None or level is None or not proof:
         status, reason = "unknown", "insufficient_confirmed_evidence"
     elif min_level is None:

@@ -4,6 +4,147 @@
 
 ## Минимальные сущности
 
+Замечание кандидата к оценке — ReviewIssue(type=candidate_assessment_feedback).
+Provenance содержит candidate_input, а related_ids — вакансию, claim_index и
+отпечаток версии источников, даты и исходной оценки. Открытое замечание исключает
+пункт из подтверждённого покрытия, не меняет ответ модели и не устанавливает missing.
+Отзыв кандидатом фиксирует ReviewDecision с outcome=needs_evidence; это не approval
+компетенции. Замечания к старым оценкам сохраняются, но не применяются к новой
+оценке автоматически. Внешнему LLM замечания автоматически не передаются.
+
+Фоновое задание подбора хранится в SQLite jobs: job_id, case_id, status и payload
+с ожидаемой ревизией, ограниченным списком vacancy_ids, текущим шагом,
+числом завершённых карточек, журналом saved/reused/not_applicable, временем и согласием.
+Тексты резюме и вакансий в jobs не копируются; результаты остаются в CaseState.
+Статусы: running/stopping/completed/stopped/failed/interrupted. Один активный job
+на локальный сервер. Перезапуск не воспроизводит внешний запрос автоматически.
+Удаление кейса атомарно удаляет его задания; поздний ответ не создаёт кейс заново.
+
+ExperienceAssessment дополнен quality_flags (правила) и review_reasons
+(независимый AI-просмотр). Оригинальный status не меняется. Строка с любым
+замечанием показывается в «Требует проверки», вне группы подтверждённых.
+ExperienceComparison хранит quality_version, quality_checked_at, content_reviewed.
+Review от модели содержит все индексы ровно один раз; supported требует пустых
+reasons, needs_review — непустых. Входные оценки не могут задавать внутренние
+quality-поля. При отсутствии валидного review content_reviewed=false.
+
+Vacancy.experience_comparison: ExperienceComparison с source_sha256,
+resume_sha256, claims_sha256, assessments и статусом draft. ExperienceAssessment
+содержит индекс исходного claim, full/partial/unknown, объяснение и точные
+resume_quotes. Full/partial требуют цитат; отсутствие сведений не означает missing.
+Каждая задача/требование разбора покрывается один раз. Consent.semantic_matching
+фиксирует отдельное согласие на отправку резюме и вакансии. Hash источников,
+списка claims и ревизия защищают от сохранения устаревшего ответа.
+
+Vacancy.understanding: VacancyUnderstanding(source_sha256, claims, questions,
+generated_at, prompt_version, status=draft). VacancyClaim содержит kind,
+text, quote, importance. Цитата — точная подстрока source_text, hash совпадает
+с UTF-8 исходником. Это черновик интерпретации, без автоматического изменения
+Requirement/Match/Gap. Правка источника сбрасывает понимание; несовпадение ревизии
+после внешнего вызова отклоняет сохранение. У старых снимков understanding=None.
+
+Работа России: import_method=trudvsem_api, provider_vacancy_id с префиксом trud-.
+source_text содержит доступные условия, обязанности и текст requirements; поля
+skills не становятся обязательными требованиями. source_payload_json сохраняет
+использованные исходные API-поля без контактов рекрутера; evidence условий и
+сравнения имеет source_type=trudvsem_api_rendered. Согласие и ограниченный отчёт
+сохраняются через vacancy_search_report с provider=trudvsem_api в filters_json.
+
+Временный RSS: Vacancy.import_method=hh_rss означает краткую карточку без
+requirements; она исключена из matching. source_payload_json сохраняет исходные
+RSS-поля title/link/description/pubDate, collected_at — время получения.
+После вставки пользователем описания import_method=hh_rss_manual,
+source_status=unverified; требования извлекаются из вставленного текста.
+Повторный RSS-поиск не перезаписывает существующие вакансии. Отчёт поиска
+помечает provider=hh_rss в filters_json. Согласие фиксируется до GET к ленте.
+
+HH API: Vacancy.import_method=hh_api, provider_vacancy_id — ID HH; source_status
+observed означает полученный API-ответ. source_text — представление структурированных
+условий и HTML-description в текстовом виде, с сохранением чисел/единиц;
+source_payload_json — выбранные оригинальные поля ответа без контактов. Evidence
+условий помечен hh_api_rendered и ссылается на API-карточку. Известные ручные HH URL
+дополняются на месте с прежним vacancy_id, без дублей. Опубликованные key_skills
+сохраняются как API-данные, без автоматического must-have.
+CaseState.vacancy_search_report хранит фильтры, входную ревизию, время,
+imported/updated/duplicate/skipped/request counts, статус и причину остановки,
+ограничения. Секреты в него не включаются. consent.vacancy_search записывается
+до запроса в HH; отказ/лимит сохраняет честный отчёт и уже полученные карточки.
+
+Vacancy.conditions: VacancyConditions с income/experience/employment_type/
+contract_type/schedule/working_hours/work_format/location и extraction_version.
+Каждый VacancyFact содержит value, status (stated/not_stated/unspecified/conflicting)
+и evidence с дословной цитатой из source_text. Противоречащие значения не заменяют
+друг друга: value=None, conflicting, обе цитаты сохранены. Старые снимки получают
+defaults; ручные вакансии разбираются повторно при сравнении.
+VacancyComparison.condition_checks — независимые от покрытия технологий
+ConditionCheck(field,status,explanation,candidate_value,vacancy_value,formula_version).
+Статусы compatible/conflict/unknown/no_preference. Отсутствующий доход не нулевой;
+неизвестный релевантный стаж не выводится из seniority. CareerGoal дополнен
+предпочтениями employment_type/contract_type/schedule/working_hours и единицами
+дохода salary_currency/salary_period/salary_tax_basis. Новые поля необязательны,
+не приписываются кандидату и входят в goal_evidence при явном вводе.
+
+Ручной рынок: Vacancy содержит title, employer_name, исходный source_text,
+import_method=manual и extraction_warnings. URL/collected_at сохраняются,
+source_status=unverified: страница не загружалась. Извлечённый Requirement имеет
+label, match_basis=mention, min_level=None, must_have, точный source_text и URL.
+Observed здесь подтверждает наличие текста в ручном вводе, не проверку сайта.
+Неразобранные формулировки остаются в источнике и warnings; не считаются автоматически
+необязательными. Дубли по нормализованному URL, без fragment; query сохраняется.
+MarketSummary считает только введённую выборку, частоты по вакансиям и известным
+работодателям раздельно, с limitations. Имя работодателя нормализуется только
+по регистру/пробелам; эквивалентность юрлиц не предполагается.
+
+Mention Match (formula_version=mention-1/candidate-taxonomy-2) сравнивает наличие
+технологии с доказательством. Full означает «упомянуто», без вывода об уровне
+или готовности к работе. Unknown не является отсутствием; missing возможен
+только с explicit_absence и evidence. Оценки по старой числовой шкале имеют
+match_basis=level и не смешиваются с этим режимом.
+CaseState.comparisons содержит VacancyComparison с Coverage(numerator,denominator,
+unknown_count) для всех/must-have требований; comparison_source_revision указывает
+входную ревизию. При denominator=0 доля не определяется. Счётчики проверяются
+против сохранённых Match. Gaps ссылаются на вакансии и их исходные цитаты.
+Изменение данных сбрасывает matches/gaps/comparisons; история ревизий остаётся.
+
+Технологии и естественные языки разделены: resume_analysis.skills и competencies
+не получают уровень инструмента/языка программирования; level=None — поле
+совместимости, а не повод запросить уровень. ResumeAnalysis.languages содержит
+ResumeLanguage(language_id,label,proficiency,evidence). Proficiency берётся
+только из явно указанного уровня естественного языка в исходном резюме;
+без уровня — None, при конфликте уровней — None с предупреждением.
+Видимый список технологий не повторяет цитаты, provenance остаётся в данных.
+
+Опыт без потерь (`experience-source-1`): ResumeExperience дополнен source_text,
+source_start/source_end (индексы символов исходного intake.resume_text),
+achievements[{text,evidence_quote,source_start,source_end}], extraction_method.
+Для распознаваемой структуры role/company/date записи и каждый абзац копируются
+из источника целиком; цифры, проценты, диапазоны и единицы не преобразуются.
+ResumeAnalysis.experience_source_text/start/end хранит полный раздел, даже
+когда его структура не распознана; experience_extraction_version непустая только
+при успешном разбиении этого раздела. При неизвестном формате показываются
+предупреждение и исходный текст. Старые снимки читаются с defaults; полнота
+старых кратких цитат не подразумевается. Summary — отдельный AI-черновик.
+
+P2 candidate: `resume_analysis` содержит AI-черновик summary/experience/projects/
+skills/uncertainties, source_revision, provider, analyzed_at и normalization_version.
+`validation_warnings` — результаты локальной проверки цитат: записи опыта и
+проектов с неподтверждённой цитатой исключены; у skills очищены неподтверждённые
+evidence, assessment_status=unverified и level=None. Проверяемая часть результата
+сохраняется, вопросы добавляются в uncertainties. Модель не задаёт эти warnings.
+При отсутствии пригодного evidence навыка детерминированный поиск может найти
+точный label/словарный синоним в резюме: тогда копируется исходный фрагмент,
+статус упоминания observed, уровень по-прежнему None. Fuzzy matching не используется.
+Пустая normalization_version означает старый профиль без новой проверки цитат.
+`candidate.validate_profile` проверяет типы и совпадение цитат с резюме,
+нормализует навыки и возвращает competencies с Evidence(source_id исходного
+intake, source_type=resume, quote_or_span, observed_at). `observed` подтверждает
+только упоминание: level=None, confidence=None, explicit_absence=False.
+Уровень требует отдельной процедуры оценки. Проверка не подтверждает истинность
+утверждений самого резюме. Summary и описания остаются черновиком модели.
+Результат записывается только при неизменной ревизии после внешнего вызова.
+Изменение цели на стадии 1/2 сбрасывает текущий анализ и возвращает stage=1;
+старые снимки доступны по ревизии. Поля добавлены с defaults для старых снимков.
+
 P0 реализует ядро в `src/career_agent/state.py` (schema_version `1`).
 `decode_case` строго проверяет JSON; `migrate_case` принимает только `1` и
 `demo-1`. Неизвестная версия отклоняется. `CaseState.to_dict()` повторно
