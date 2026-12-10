@@ -45,13 +45,21 @@ function renderUnderstanding(parent,analysis){
  const evidence=addText(section,'details','');addText(evidence,'summary','Источники: цитаты из вакансии ('+quotes.length+')');
  for(const quote of quotes)addText(evidence,'blockquote',quote);
 }
+async function saveAssessmentFeedback(path,fields,vacancy){
+ if(await marketAction(path,fields)){
+  vacancyAnalysisStates.set(analysisKey(vacancy)+':compare',{status:'done',message:'Сопоставление сохранено с вашими замечаниями.'});
+  renderMarket(current);controls();
+  message(path.endsWith('/withdraw')?'Замечание отозвано. История сохранена.':'Замечание сохранено. Спорный пункт не засчитывается в подтверждённое покрытие рейтинга.');
+ }
+}
 function renderExperienceComparison(parent,vacancy){
  const comparison=vacancy.experience_comparison;if(!comparison)return;
  addText(parent,'h4','Соответствие задачам и требованиям');
  addText(parent,'p','Нажмите на пункт, чтобы увидеть обоснование. Оценки — черновик по тексту резюме.').className='hint';
  addText(parent,'p',comparison.quality_version?(comparison.content_reviewed?'Выполнены проверка правилами и независимый просмотр моделью. Это не заменяет проверку профессиональных компетенций.':'Проверка правилами выполнена. Независимый просмотр моделью ещё не выполнен.'):'Этот результат ещё не проверен правилами качества.').className='hint';
  if(!comparison.quality_version){const check=listButton(parent,'Проверить оценки правилами',()=>marketAction('/api/vacancy/review-experience',{vacancy_id:vacancy.vacancy_id}));vacancyButtons.push(check);}
- const bucket=row=>(row.quality_flags?.length||row.review_reasons?.length)?'review':row.status;
+ const objections=row=>(current?.assessment_feedback||[]).filter(f=>f.vacancy_id===vacancy.vacancy_id&&f.claim_index===row.claim_index);
+ const bucket=row=>(row.quality_flags?.length||row.review_reasons?.length||objections(row).length)?'review':row.status;
  const labels={review:'Требует проверки',full:'Подтверждается',partial:'Частично',unknown:'Не удалось подтвердить'};
  const toolbar=addText(parent,'div','');toolbar.className='experience-toolbar';
  const filterLabel=addText(toolbar,'label','Показать');
@@ -71,6 +79,20 @@ function renderExperienceComparison(parent,vacancy){
    const summary=addText(section,'summary','');addText(summary,'span',claim.kind==='task'?'Задача: ':'Требование: ').className='assessment-kind';
    addText(summary,'span',claim.text).className='assessment-title';
    const body=addText(section,'div','');body.className='assessment-body';
+   const feedback=addText(body,'section','');feedback.className='assessment-feedback';
+   for(const issue of objections(row)){
+    addText(feedback,'p','Ваше замечание: '+issue.reason);
+    const withdraw=listButton(feedback,'Отозвать замечание',()=>saveAssessmentFeedback('/api/feedback/withdraw',{issue_id:issue.issue_id},vacancy));vacancyButtons.push(withdraw);
+   }
+   if(!objections(row).length){
+    const label=addText(feedback,'label','Не согласны с оценкой? Опишите, что нужно проверить.');
+    const comment=addText(label,'textarea','');comment.maxLength=4000;comment.rows=3;
+    const submit=listButton(feedback,'Сохранить замечание',async()=>{
+     if(comment.value.trim().length<3){message('Напишите замечание длиной от 3 до 4000 символов.',true);return;}
+     await saveAssessmentFeedback('/api/feedback/submit',{vacancy_id:vacancy.vacancy_id,claim_index:row.claim_index,comment:comment.value},vacancy);
+    });vacancyButtons.push(submit);
+    addText(feedback,'p','Замечание сохраняется локально. Пункт будет отмечен как спорный; подтверждение навыка и повторный вызов модели автоматически не выполняются.').className='hint';
+   }
    if(status==='review'){
     addText(body,'p','Исходная оценка модели: '+labels[row.status]+'. Она требует проверки.');
     if(row.quality_flags?.length){addText(body,'h5','Замечания правил');const list=addText(body,'ul','');for(const issue of row.quality_flags)addText(list,'li',issue);}

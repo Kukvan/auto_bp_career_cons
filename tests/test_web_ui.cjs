@@ -175,6 +175,13 @@ setImmediate(async()=>{
   assert(allText(context.qualityRoot).includes('Требует проверки · 1'));
   assert(!allText(context.qualityRoot).includes('Подтверждается · 1'));
   assert(allText(context.qualityRoot).includes('Версия Python 3.10+ не подтверждена.'));
+  state.assessment_feedback=[{vacancy_id:'quality-example',claim_index:0,issue_id:'candidate-objection',reason:'Проверьте мой опыт.'}];
+  context.qualityVacancy.experience_comparison.assessments[0].quality_flags=[];
+  context.qualityRoot=new Element();
+  vm.runInContext('renderExperienceComparison(qualityRoot,qualityVacancy)',context);
+  assert(allText(context.qualityRoot).includes('Требует проверки · 1'));
+  assert(allText(context.qualityRoot).includes('Ваше замечание: Проверьте мой опыт.'));
+  assert(allText(context.qualityRoot).includes('Отозвать замечание'));
   state.vacancy_ranking=[{vacancy_id:state.vacancies[0].vacancy_id,score:40,total:2,full:1,partial:0,unknown:1,review:0,must_full:0,must_total:1,conflicts:['income'],unknown_conditions:['work_format'],evidence:[]}];
   vm.runInContext('renderRanking(testState)',context);
   assert(allText(elements.get('ranking-results')).includes('40'));

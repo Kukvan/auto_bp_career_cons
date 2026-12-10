@@ -19,6 +19,7 @@ from .market import ManualVacancyService, invalidate_comparison
 from .matching import MatchingService
 from .ranking import rank_vacancies
 from .jobs import BackgroundJobs
+from .feedback import FeedbackService, feedback_rows
 from .hh import HHClient, HHCollectionService, HHError, HHFilters
 from .hh_rss import RSSClient, RSSFilters, RSSCollectionService
 from .trudvsem import TrudClient, TrudFilters, TrudCollectionService
@@ -46,6 +47,7 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
     vacancy_ai_service = VacancyUnderstandingService(repo, vacancy_ai)
     experience_ai = experience_client if experience_client is not None else ExperienceMatchingClient()
     experience_service = ExperienceMatchingService(repo, experience_ai)
+    feedback_service = FeedbackService(repo)
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -105,6 +107,7 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                         'comparisons': [asdict(c) for c in state.comparisons],
                         'vacancy_ranking': rank_vacancies(state),
                         'ranking_job': jobs.latest(state.case_id),
+                        'assessment_feedback': feedback_rows(state),
                         'market_summary': asdict(state.market_summary) if state.market_summary else None,
                         'comparison_source_revision': state.comparison_source_revision,
                         'hh_api_configured': hh.configured,
@@ -130,6 +133,14 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise ValueError('Ожидается объект JSON.')
+                if self.path in ('/api/feedback/submit', '/api/feedback/withdraw'):
+                    if not isinstance(data.get('case_id'), str) or type(data.get('revision')) is not int:
+                        raise ValueError('Укажите кейс и версию.')
+                    if self.path.endswith('/submit'):
+                        saved = feedback_service.submit(data['case_id'], data['revision'], data.get('vacancy_id'), data.get('claim_index'), data.get('comment'))
+                    else:
+                        saved = feedback_service.withdraw(data['case_id'], data['revision'], data.get('issue_id'))
+                    return self.reply(200, intake_summary(saved))
                 if self.path in ('/api/ranking/start', '/api/ranking/stop'):
                     if not isinstance(data.get('case_id'), str):
                         raise ValueError('Некорректный кейс.')
@@ -279,6 +290,8 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
 
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     jobs = BackgroundJobs(repo, vacancy_ai_service, experience_service)
+    server.background_jobs = jobs
+    server.background_jobs = jobs
     return server
 
 

@@ -3,6 +3,7 @@ from copy import deepcopy
 from .conditions import compare_conditions, extract_conditions
 from .experience_matching import validate_saved_comparison
 from .comparison_quality import review_comparison
+from .feedback import active_feedback
 
 VERSION = 'evidence-ranking-1'
 DEFAULT_WEIGHTS = {'must': 3, 'nice': 1, 'unclear': 2, 'task': 2}
@@ -35,7 +36,7 @@ def rank_vacancies(state, weights=None):
                 for assessment in result.assessments:
                     claim = vacancy.understanding.claims[assessment.claim_index]
                     weight = weights['task' if claim.kind == 'task' else claim.importance]
-                    status = 'review' if assessment.quality_flags or assessment.review_reasons else assessment.status
+                    status = 'review' if assessment.quality_flags or assessment.review_reasons or active_feedback(state, vacancy, assessment) else assessment.status
                     denominator += weight
                     earned += weight * {'full': 1, 'partial': 0.5}.get(status, 0)
                     row[status] += 1

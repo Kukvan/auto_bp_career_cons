@@ -108,3 +108,38 @@ class JobTests(unittest.TestCase):
         self.assertIsNone(self.jobs.latest(job['case_id']))
         with self.assertRaises(KeyError):self.f.repo.get(job['case_id'])
 
+    def test_http_start_returns_before_model_and_new_connection_reads_progress(self):
+        import http.client
+        from career_agent.web import make_server
+        server = make_server(self.f.repo.path, 0, vacancy_client=self.analysis.client, experience_client=self.f.client)
+        serving = threading.Thread(target=server.serve_forever, daemon=True);serving.start()
+        entered, release = threading.Event(), threading.Event()
+        self.f.client.callback = lambda: (entered.set(), release.wait(3))
+        def request(method, path, body=None, token=''):
+            connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=2)
+            connection.request(method, path, body=json.dumps(body) if body else None,
+                headers={'Content-Type':'application/json','X-Local-Token':token})
+            response=connection.getresponse();data=json.loads(response.read());status=response.status;connection.close()
+            return status,data
+        try:
+            _,session=request('GET','/api/session');token=session['token']
+            s=self.f.repo.get(self.f.state.case_id)
+            status,job=request('POST','/api/ranking/start',dict(case_id=s.case_id,revision=s.revision,
+                consent_external_llm=True,consent_resume_matching=True),token)
+            self.assertEqual(status,202);self.assertTrue(entered.wait(2))
+            # The start connection is closed; another connection can still read/stop the job.
+            _,state=request('GET','/api/case?id='+s.case_id,token=token)
+            self.assertEqual(state['ranking_job']['status'],'running')
+            status,_=request('POST','/api/ranking/stop',dict(case_id=s.case_id,job_id=job['job_id']),token)
+            self.assertEqual(status,200)
+        finally:
+            release.set();server.shutdown();server.server_close();serving.join()
+            if server.background_jobs.thread:
+                server.background_jobs.thread.join(3)
+                self.assertFalse(server.background_jobs.thread.is_alive())
+            if server.background_jobs.thread:
+                server.background_jobs.thread.join(3)
+                self.assertFalse(server.background_jobs.thread.is_alive())
+        # Ensure the worker has released the temporary database before cleanup.
+        self.assertIsNotNone(self.f.repo.get(self.f.state.case_id))
+
