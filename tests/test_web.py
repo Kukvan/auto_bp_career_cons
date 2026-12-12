@@ -106,6 +106,25 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.request('POST', '/api/ranking/start', body)[0], 400)
         self.assertEqual(self.request('GET', '/api/case?id='+created['case_id'])[1]['ranking_job'], None)
 
+    def test_metrics_dashboard_read_only_endpoints_and_public_document(self):
+        status, page = self.request('GET','/metrics')
+        self.assertEqual(status,200)
+        self.assertIn('Мониторинг процесса',page)
+        status, data = self.request('GET','/api/metrics?days=30')
+        self.assertEqual(status,200)
+        self.assertEqual(data['current']['cohort_size'],0)
+        self.assertIsNone(next(m for m in data['current']['metrics'] if m['id']=='failure_rate')['value'])
+        self.assertEqual(self.request('GET','/api/metrics?days=0')[0],400)
+        self.assertEqual(self.request('GET','/api/metrics',headers={'X-Local-Token':'wrong'})[0],403)
+        self.assertEqual(self.request('GET','/business-metrics.html',headers={'X-Local-Token':''})[0],200)
+        status, raw = self.request('GET','/metrics-data.json',headers={'X-Local-Token':''})
+        self.assertEqual(status,200)
+        self.assertNotIn('resume_text',json.dumps(raw))
+        status, bundle = self.request('GET','/api/metrics/export')
+        self.assertEqual(status,200)
+        from career_agent.metrics import dashboard_data
+        self.assertEqual(dashboard_data(bundle['snapshot']),bundle['views']['30'])
+
     def test_host_origin_and_token_guards(self):
         self.assertEqual(self.request('GET', '/api/session', headers={'Host': 'evil.example'})[0], 403)
         self.assertEqual(self.request('GET', '/api/cases', headers={'X-Local-Token': 'wrong'})[0], 403)

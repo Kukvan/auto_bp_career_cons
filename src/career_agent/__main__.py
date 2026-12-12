@@ -18,6 +18,10 @@ def main() -> None:
     web = sub.add_parser('web', help='Local browser interface on 127.0.0.1')
     web.add_argument('--db', type=Path, default=Path('data/web/cases.sqlite3'))
     web.add_argument('--port', type=int, default=8765)
+    metrics = sub.add_parser('metrics-export', help='Export anonymized monitoring dashboard; no external calls')
+    metrics.add_argument('--db',type=Path,required=True)
+    metrics.add_argument('--out',type=Path,required=True)
+    metrics.add_argument('--include-synthetic',action='store_true')
     for name in ('intake', 'show-case', 'revise-goal', 'approve-goal'):
         command = sub.add_parser(name, help='Local synthetic candidate intake')
         command.add_argument('--db', type=Path, required=True)
@@ -46,6 +50,13 @@ def main() -> None:
     elif args.command == 'web':
         from .web import serve
         serve(args.db, args.port)
+    elif args.command == 'metrics-export':
+        from .metrics_export import build_dashboard
+        try:
+            build_dashboard(args.db,args.out,include_synthetic=args.include_synthetic)
+            print('Anonymized dashboard exported to '+str(args.out))
+        except (ValueError,OSError) as exc:
+            parser.exit(2,'Metrics export failed: '+str(exc)+'\n')
     else:
         try:
             args.db.parent.mkdir(parents=True, exist_ok=True)

@@ -20,6 +20,8 @@ from .matching import MatchingService
 from .ranking import rank_vacancies
 from .jobs import BackgroundJobs
 from .feedback import FeedbackService, feedback_rows
+from .metrics import read_snapshot, dashboard_data
+from .metrics_export import methodology_html
 from .hh import HHClient, HHCollectionService, HHError, HHFilters
 from .hh_rss import RSSClient, RSSFilters, RSSCollectionService
 from .trudvsem import TrudClient, TrudFilters, TrudCollectionService
@@ -84,15 +86,34 @@ def make_server(db_path: Path, port: int = 8765, *, profile_client=None, hh_clie
                 return
             url = urlsplit(self.path)
             assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/vacancy-ui.js': ('vacancy-ui.js', 'text/javascript'),
+                      '/metrics': ('metrics.html','text/html'),'/metrics.html':('metrics.html','text/html'),
+                      '/metrics.css':('metrics.css','text/css'),'/metrics.js':('metrics.js','text/javascript'),
                       '/style.css': ('style.css', 'text/css'), '/vacancy-ui.css': ('vacancy-ui.css', 'text/css')}
             if url.path in assets:
                 filename, mime = assets[url.path]
                 return self.reply(200, (STATIC / filename).read_bytes(), mime + '; charset=utf-8')
             if url.path == '/api/session':
                 return self.reply(200, {'token': token})
+            if url.path in ('/business-metrics.html','/metrics-data.json'):
+                snapshot=read_snapshot(db_path)
+                if url.path=='/metrics-data.json':
+                    return self.reply(200,snapshot)
+                return self.reply(200,methodology_html(dashboard_data(snapshot)).encode('utf-8'),'text/html; charset=utf-8')
             if not self.authenticated():
                 return
             try:
+                if url.path in ('/api/metrics','/api/metrics/export','/business-metrics.html','/metrics-data.json'):
+                    snapshot=read_snapshot(db_path)
+                    if url.path in ('/api/metrics/export','/metrics-data.json'):
+                        return self.reply(200,dict(snapshot=snapshot,views={str(d):dashboard_data(snapshot,days=d) for d in (1,7,30,90)}))
+                    if url.path=='/business-metrics.html':
+                        return self.reply(200,methodology_html(dashboard_data(snapshot)).encode('utf-8'),'text/html; charset=utf-8')
+                    try:
+                        days=int(parse_qs(url.query).get('days',['30'])[0])
+                        result=dashboard_data(snapshot,days=days)
+                    except ValueError:
+                        return self.reply(400,{'error':'Период должен быть от 1 до 90 дней.'})
+                    return self.reply(200,result)
                 if url.path == '/api/cases':
                     return self.reply(200, [intake_summary(s) for s in repo.list_cases()])
                 if url.path == '/api/case':
